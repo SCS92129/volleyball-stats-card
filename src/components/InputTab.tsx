@@ -5,9 +5,12 @@ import { decodeCsv, parseCsv, playerKey, templateCsv, toCsv } from '../lib/csv'
 import type { CsvResult } from '../lib/csv'
 import { MAX_STARTERS, newPlayer } from '../lib/storage'
 import { sampleState } from '../lib/sample'
+import SheetSection from './SheetSection'
+import type { SheetResult } from './SheetSection'
 import { download, safeName } from '../lib/export'
 
 interface Props {
+  gameId: string
   state: AppState
   setState: (f: (s: AppState) => AppState) => void
   onNewGame: () => void
@@ -22,7 +25,7 @@ const tint = (group: string) => (group === '舉球' ? 'bg-sky-50' : group === '�
 const firstOfGroup = (i: number) => i === 0 || STAT_FIELDS[i].group !== STAT_FIELDS[i - 1].group
 const digits = (s: string) => s.normalize('NFKC').replace(/\D/g, '')
 
-export default function InputTab({ state, setState, onNewGame, onImportNew }: Props) {
+export default function InputTab({ gameId, state, setState, onNewGame, onImportNew }: Props) {
   const { match, players } = state
   const fileRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<{ name: string; result: CsvResult; sets: number } | null>(null)
@@ -62,6 +65,20 @@ export default function InputTab({ state, setState, onNewGame, onImportNew }: Pr
     })
     setPending(null)
   }
+
+  const applySheet = ({ totals, sets }: SheetResult) =>
+    setState((s) => {
+      const players = s.players.map((p) => {
+        const t = totals.find((x) => x.id === p.id)
+        return t ? { ...p, stats: t.stats } : p
+      })
+      let starters = players.filter((p) => p.starter).length
+      for (const { id, number, name, stats } of totals) {
+        if (!s.players.some((p) => p.id === id))
+          players.push(newPlayer({ number, name, stats }, starters++ < MAX_STARTERS))
+      }
+      return { ...s, match: { ...s.match, sets }, players }
+    })
 
   const seen = new Set<string>()
   const duplicated = new Set<string>()
@@ -116,6 +133,8 @@ export default function InputTab({ state, setState, onNewGame, onImportNew }: Pr
           </label>
         </div>
       </section>
+
+      <SheetSection gameId={gameId} players={players} onApply={applySheet} />
 
       <section className="panel">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">

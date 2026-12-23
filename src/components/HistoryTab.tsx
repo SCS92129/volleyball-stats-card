@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Store } from '../lib/types'
 import { rateTeam } from '../lib/scoring'
 import { mergeBackup, parseBackup, removeGame, toBackup, today } from '../lib/storage'
 import { download } from '../lib/export'
+import { deleteSheet, exportSheets, loadSheet, openSheet, parseSheets, saveSheet, sheetIds } from '../lib/sheetStore'
 
 interface Props {
   store: Store
@@ -13,6 +14,28 @@ interface Props {
 export default function HistoryTab({ store, setStore, onNewGame }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState('')
+  const [withSheet, setWithSheet] = useState<string[]>([])
+  const refreshSheets = () => sheetIds().then(setWithSheet, () => setWithSheet([]))
+  useEffect(() => void refreshSheets(), [])
+
+  const backup = async () => {
+    let sheets = {}
+    try {
+      sheets = await exportSheets(store.games.map((g) => g.id))
+      setMessage('')
+    } catch {
+      setMessage('手寫記分表原檔讀取失敗，這次的備份只包含數據與評語。')
+    }
+    download(toBackup(store, sheets), `比賽紀錄備份_${today()}.json`, 'application/json')
+  }
+  const showSheet = async (id: string) => {
+    try {
+      const file = await loadSheet(id)
+      if (file) openSheet(file)
+    } catch {
+      setMessage('無法開啟這場的手寫記分表。')
+    }
+  }
   // 日期新到舊；同一天則較晚建立的在前
   const games = store.games
     .map((game, index) => ({ game, index, team: rateTeam(game.players, store.settings) }))
@@ -24,7 +47,8 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
   }
 
   const restore = async (file: File) => {
-    const backup = parseBackup(await file.text())
+    const text = await file.text()
+    const backup = parseBackup(text)
     if (!backup) {
       setMessage('無法還原：這不是本系統的完整備份檔（.json）。')
       return
@@ -32,7 +56,15 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
     const existing = backup.games.filter((b) => store.games.some((g) => g.id === b.id)).length
     if (existing && !window.confirm(`備份中有 ${existing} 場比賽已存在，會以備份內容取代，確定嗎？`)) return
     setStore((s) => mergeBackup(s, backup))
-    setMessage(`已還原 ${backup.games.length} 場比賽（新增 ${backup.games.length - existing}、更新 ${existing}）。`)
+    let failed = 0
+    const sheets = parseSheets(text).filter(([id]) => backup.games.some((g) => g.id === id))
+    for (const [id, sheet] of sheets) await saveSheet(id, sheet).catch(() => failed++)
+    await refreshSheets()
+    setMessage(
+      `已還原 ${backup.games.length} 場比賽（新增 ${backup.games.length - existing}、更新 ${existing}）` +
+        (sheets.length ? `，手寫記分表 ${sheets.length - failed} 份。` : '。') +
+        (failed ? `有 ${failed} 份記分表無法保存，可能是瀏覽器空間不足。` : ''),
+    )
   }
 
   return (
@@ -71,7 +103,12 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
                     {team.rated.length > 0 && ` ｜ 全隊平均 ${team.overall}`}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {withSheet.includes(game.id) && (
+                    <button className="btn" aria-label={`開啟 ${title} 的手寫記分表`} onClick={() => void showSheet(game.id)}>
+                      記分表
+                    </button>
+                  )}
                   <button className="btn" aria-label={`開啟 ${title} 的數據`} onClick={() => open(game.id, 'input')}>
                     開啟
                   </button>
@@ -82,8 +119,10 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
                     className="btn btn-danger"
                     aria-label={`刪除 ${title}`}
                     onClick={() => {
-                      if (window.confirm(`確定刪除「${title}」的全部數據與評語？刪除後無法復原。`))
+                      if (window.confirm(`確定刪除「${title}」的全部數據、評語與手寫記分表？刪除後無法復原。`)) {
                         setStore((s) => removeGame(s, game.id))
+                        void deleteSheet(game.id).then(refreshSheets, () => {})
+                      }
                     }}
                   >
                     刪除
@@ -98,12 +137,12 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
       <section className="panel p-4 sm:p-5">
         <h2 className="text-lg font-bold">完整備份</h2>
         <p className="mb-3 text-sm text-slate-600">
-          備份檔包含所有比賽的賽事資訊、數據與評語，可用來換裝置或防止資料遺失。還原時會保留這台裝置上的其他比賽，評分設定不變。
+          備份檔包含所有比賽的賽事資訊、數據、評語與手寫記分表原檔，可用來換裝置或防止資料遺失。還原時會保留這台裝置上的其他比賽，評分設定不變。
         </p>
         <div className="flex flex-wrap gap-2">
           <button
             className="btn"
-            onClick={() => download(toBackup(store), `比賽紀錄備份_${today()}.json`, 'application/json')}
+            onClick={() => void backup()}
           >
             下載完整備份
           </button>

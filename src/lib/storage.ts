@@ -1,5 +1,6 @@
 import { DIMENSIONS, POSITIONS, STAT_FIELDS, emptyStats } from './types'
 import type { AppState, DimScores, Game, Notes, Player, PlayerData, Store } from './types'
+import type { SheetBackup } from './sheetStore'
 import { DEFAULT_SETTINGS } from './scoring'
 import { sampleState } from './sample'
 
@@ -152,7 +153,8 @@ export function removeGame(store: Store, id: string): Store {
 }
 
 const BACKUP_APP = 'volleyball-stats-card'
-export const toBackup = (store: Store) => JSON.stringify({ app: BACKUP_APP, version: 2, ...store }, null, 2)
+export const toBackup = (store: Store, sheets: SheetBackup = {}) =>
+  JSON.stringify({ app: BACKUP_APP, version: 2, ...store, sheets }, null, 2)
 
 export function parseBackup(text: string): Store | null {
   try {

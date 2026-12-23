@@ -141,6 +141,7 @@ export default function App() {
         {tab === 'input' ? (
           <InputTab
             key={game.id}
+            gameId={game.id}
             state={state}
             setState={setState}
             onNewGame={startGame}

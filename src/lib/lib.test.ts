@@ -6,6 +6,9 @@ import { cardFilename, uniqueName } from './export'
 import { sampleState } from './sample'
 import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitize, toBackup } from './storage'
 import { buildView, nameConflicts, rateSeason } from './season'
+import { COLS, countTally, isBent } from './tally'
+import type { SetTable, Stroke } from './tally'
+import { parseSheets, toBase64 } from './sheetStore'
 import { emptyStats } from './types'
 import type { Game, PlayerData, Stats, Store } from './types'
 
@@ -212,5 +215,47 @@ describe('所有比賽', () => {
     const restored = parseBackup(JSON.stringify({ app: 'volleyball-stats-card', ...old }))!
     expect(restored.season).toEqual({ notes: {}, starters: null })
     expect(mergeBackup(s, restored).season).toEqual(s.season)
+  })
+})
+
+describe('手寫記分表', () => {
+  const table: SetTable = { set: 1, page: 1, titleY: 515.2, scale: 1 }
+  // 第 row 列、第 col 欄（0 為背號）中央附近寫 n 劃
+  const marks = (row: number, col: number, n: number, k = 1): Stroke[] =>
+    Array.from({ length: n }, (_, i) => {
+      const x = ((COLS[col] + COLS[col + 1]) / 2 - 5) * k
+      const y = (486.2 - row * 17.4 - 5 - i) * k
+      return [[x, y], [x + 10 * k, y + 0.5 * k]]
+    })
+
+  it('依位置計算每格筆畫數，表格外的筆跡不計', () => {
+    const rows = countTally(
+      [...marks(0, 0, 2), ...marks(0, 1, 5), ...marks(0, 14, 1), ...marks(9, 6, 7), ...marks(12, 3, 4), [[750, 480], [760, 480]]],
+      table,
+    )
+    expect(rows.map((r) => r.row)).toEqual([0, 9])
+    expect(rows[0].counts).toEqual([5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    expect(rows[1].counts[5]).toBe(7)
+    expect(rows.flatMap((r) => r.suspect)).not.toContain(true)
+  })
+  it('整頁縮放後仍能對齊', () => {
+    const k = 0.7
+    expect(countTally(marks(3, 12, 4, k), { ...table, titleY: 515.2 * k, scale: k })[0]).toMatchObject({ row: 3 })
+    expect(countTally(marks(3, 12, 4, k), { ...table, titleY: 515.2 * k, scale: k })[0].counts[11]).toBe(4)
+  })
+  it('連筆與跨格的筆畫會標示待核對', () => {
+    const zigzag: Stroke = [[85, 480], [95, 480], [85, 474], [95, 474]]
+    expect(isBent(zigzag)).toBe(true)
+    expect(countTally([zigzag], table)[0].suspect[0]).toBe(true)
+    expect(countTally([[[100, 478], [116, 478]]], table)[0].suspect[0]).toBe(true)
+  })
+  it('備份含原檔，還原後位元組相同', () => {
+    const data = Uint8Array.from({ length: 70000 }, (_, i) => i % 256).buffer
+    const store = loadStore()
+    const text = toBackup(store, { g: { name: 'a.pdf', type: 'application/pdf', base64: toBase64(data) } })
+    expect(parseBackup(text)).toEqual(store)
+    expect(parseSheets(text)).toEqual([['g', { name: 'a.pdf', type: 'application/pdf', data }]])
+    expect(parseSheets(toBackup(store))).toEqual([])
+    expect(parseSheets('{"sheets":{"g":{"type":"text/html","base64":""}}}')).toEqual([])
   })
 })
