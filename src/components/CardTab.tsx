@@ -1,38 +1,43 @@
 import { useState } from 'react'
 import JSZip from 'jszip'
-import type { AppState, NoteKey } from '../lib/types'
-import type { Rated, TeamRating } from '../lib/scoring'
+import { DIMENSIONS } from '../lib/types'
+import type { NoteKey, Notes, Player } from '../lib/types'
+import type { Rated } from '../lib/scoring'
+import { gameLabel } from '../lib/season'
+import type { View } from '../lib/season'
+import { playerKey } from '../lib/csv'
 import { draftNotes } from '../lib/insights'
 import { cardFilename, download, renderPng, safeName, uniqueName } from '../lib/export'
 import PlayerCard, { CARD_H, CARD_W, NOTE_ROWS } from './PlayerCard'
 import ScaledCard from './ScaledCard'
 
 interface Props {
-  state: AppState
-  team: TeamRating
-  setState: (f: (s: AppState) => AppState) => void
+  view: View
+  onNotes: (p: Player, f: (n: Partial<Notes>) => Partial<Notes>) => void
 }
 
-export default function CardTab({ state, team, setState }: Props) {
-  const { match } = state
-  const [selected, setSelected] = useState('')
+export default function CardTab({ view, onNotes }: Props) {
+  const team = view.rating
+  const season = view.scope === 'all'
+  const [selected, setSelected] = useState({ id: '', key: '' })
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const [overflow, setOverflow] = useState(false)
-  const current = team.rated.find((r) => r.player.id === selected) ?? team.rated[0]
+  // 切換比賽或範圍後 id 可能不同，用背號＋姓名停留在同一位球員
+  const current =
+    team.rated.find((r) => r.player.id === selected.id) ??
+    team.rated.find((r) => playerKey(r.player) === selected.key) ??
+    team.rated[0]
   const { player } = current
   const draft = draftNotes(current)
 
-  const patchNotes = (f: (n: typeof player.notes) => typeof player.notes) =>
-    setState((s) => ({
-      ...s,
-      players: s.players.map((p) => (p.id === player.id ? { ...p, notes: f(p.notes) } : p)),
-    }))
   // 清空或改回與初稿相同時，恢復為自動產生
   const setNote = (key: NoteKey, text: string) =>
-    patchNotes(({ [key]: _, ...rest }) => (text.trim() && text !== draft[key] ? { ...rest, [key]: text } : rest))
+    onNotes(player, ({ [key]: _, ...rest }) =>
+      text.trim() && text !== draft[key] ? { ...rest, [key]: text } : rest,
+    )
 
-  const png = (r: Rated) => renderPng(<PlayerCard rated={r} team={team} match={match} />, CARD_W, CARD_H)
+  const png = (r: Rated) => renderPng(<PlayerCard rated={r} team={team} view={view} />, CARD_W, CARD_H)
 
   const run = async (job: () => Promise<void>) => {
     setError('')
@@ -48,7 +53,7 @@ export default function CardTab({ state, team, setState }: Props) {
   const exportOne = () =>
     run(async () => {
       setProgress('產生圖片中…')
-      download(await png(current), cardFilename(player))
+      download(await png(current), cardFilename(player, season))
     })
   const exportAll = () =>
     run(async () => {
@@ -56,11 +61,11 @@ export default function CardTab({ state, team, setState }: Props) {
       const used = new Set<string>()
       for (const [i, r] of team.rated.entries()) {
         setProgress(`產生圖片中 ${i + 1}／${team.rated.length}`)
-        zip.file(uniqueName(cardFilename(r.player), used), await png(r))
+        zip.file(uniqueName(cardFilename(r.player, season), used), await png(r))
       }
       setProgress('打包中…')
       const blob = await zip.generateAsync({ type: 'blob' })
-      download(blob, safeName(`${match.team || '球隊'}_${match.date || '未填日期'}_能力分析卡`) + '.zip')
+      download(blob, safeName(`${view.team || '球隊'}_${view.fileLabel}_能力分析卡`) + '.zip')
     })
 
   return (
@@ -70,7 +75,7 @@ export default function CardTab({ state, team, setState }: Props) {
           <button
             key={p.id}
             aria-current={p.id === player.id}
-            onClick={() => setSelected(p.id)}
+            onClick={() => setSelected({ id: p.id, key: playerKey(p) })}
             className={`flex shrink-0 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm ${
               p.id === player.id
                 ? 'border-blue-600 bg-blue-600 text-white'
@@ -88,7 +93,7 @@ export default function CardTab({ state, team, setState }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <p className="mr-auto text-sm text-slate-600">點擊卡片上的虛線框即可修改評語，匯出時不會出現框線。</p>
           {Object.keys(player.notes).length > 0 && (
-            <button className="btn" onClick={() => patchNotes(() => ({}))}>
+            <button className="btn" onClick={() => onNotes(player, () => ({}))}>
               恢復自動評語
             </button>
           )}
@@ -112,11 +117,13 @@ export default function CardTab({ state, team, setState }: Props) {
             key={player.id}
             rated={current}
             team={team}
-            match={match}
+            view={view}
             onNote={setNote}
             onOverflow={setOverflow}
           />
         </ScaledCard>
+
+        {season && <GameScores rated={current} />}
 
         {/* 手機上卡片縮小後不易點選，提供同步的編輯欄 */}
         <section className="panel space-y-3 p-4 md:hidden">
@@ -136,5 +143,53 @@ export default function CardTab({ state, team, setState }: Props) {
         </section>
       </div>
     </div>
+  )
+}
+
+function GameScores({ rated }: { rated: Rated }) {
+  return (
+    <section className="panel overflow-hidden">
+      <h2 className="px-4 py-3 font-bold sm:px-5">各場評分</h2>
+      <div className="overflow-x-auto border-t border-slate-200">
+        <table className="w-full text-center text-sm whitespace-nowrap tabular-nums">
+          <thead className="bg-slate-50 text-slate-700">
+            <tr>
+              <th className="px-4 py-2.5 text-left sm:px-5">比賽</th>
+              <th className="px-3">綜合評分</th>
+              {DIMENSIONS.map((d) => (
+                <th key={d.key} className="px-3 font-medium">
+                  {d.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rated.history?.map((h) => (
+              <tr key={h.game.id} className="border-t border-slate-200">
+                <td className="px-4 py-2.5 text-left sm:px-5">{gameLabel(h.game)}</td>
+                <td className="px-3 font-bold">{h.overall}</td>
+                {DIMENSIONS.map((d) => (
+                  <td key={d.key} className="px-3">
+                    {h.scores[d.key]}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold">
+              <td className="px-4 py-2.5 text-left sm:px-5">所有比賽</td>
+              <td className="px-3">{rated.overall}</td>
+              {DIMENSIONS.map((d) => (
+                <td key={d.key} className="px-3">
+                  {rated.scores[d.key]}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="border-t border-slate-200 px-4 py-3 text-sm text-slate-600 sm:px-5">
+        各項為出賽場次的平均；舉球以全部場次的到位率計算。綜合評分再由這六項算出。
+      </p>
+    </section>
   )
 }

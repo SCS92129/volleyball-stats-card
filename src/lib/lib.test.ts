@@ -5,8 +5,9 @@ import { draftNotes } from './insights'
 import { cardFilename, uniqueName } from './export'
 import { sampleState } from './sample'
 import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitize, toBackup } from './storage'
+import { buildView, nameConflicts, rateSeason } from './season'
 import { emptyStats } from './types'
-import type { PlayerData, Stats } from './types'
+import type { Game, PlayerData, Stats, Store } from './types'
 
 const make = (stats: Partial<Stats>, position: PlayerData['position'] = '大砲'): PlayerData => ({
   number: '1',
@@ -148,5 +149,68 @@ describe('比賽紀錄', () => {
     expect(blank.games).toHaveLength(1)
     expect(blank.currentId).toBe(blank.games[0].id)
     expect(blank.games[0].players[0].stats.serveCount).toBe(0)
+  })
+})
+
+describe('所有比賽', () => {
+  const game = (date: string, stats: Partial<Stats>, name = '測試'): Game => ({
+    id: date,
+    match: { team: 'A', opponent: 'B', date, sets: 2 },
+    players: [{ ...make(stats), name, id: date, starter: true, notes: {} }],
+  })
+  const store = (...games: Game[]): Store => ({
+    games,
+    currentId: games[0].id,
+    settings: DEFAULT_SETTINGS,
+    season: { notes: {}, starters: null },
+  })
+
+  it('能力分數為各場平均，不會因場次累積頂到 100', () => {
+    const games = Array.from({ length: 10 }, (_, i) => game(`2026-01-${10 + i}`, { attackPoint: 5, attackError: 2 }))
+    const [r] = rateSeason(store(...games)).rated
+    expect(r.scores.attack).toBe(73) // 每場 65 + 20 - 12
+    expect(r.player.stats.attackPoint).toBe(50)
+    expect(r.history).toHaveLength(10)
+  })
+  it('舉球用全部場次的到位率，沒舉球的場次不影響', () => {
+    const [r] = rateSeason(
+      store(
+        game('2026-01-01', { setGood: 9, setBad: 1 }),
+        game('2026-01-02', { setGood: 1, setBad: 1 }),
+        game('2026-01-03', { attackPoint: 1 }),
+      ),
+    ).rated
+    expect(r.scores.set).toBe(83) // 10 / 12
+  })
+  it('整列為 0 視為未出賽，不拉高平均也不計場次', () => {
+    const s = store(game('2026-01-01', { receiveError: 2 }), game('2026-01-02', {}))
+    const view = buildView(s, 'all')
+    expect(view.rating.rated[0].history).toHaveLength(1)
+    expect(view.rating.rated[0].scores.receive).toBe(79)
+    expect(view.basis).toBe('1 場，共 2 局')
+    expect(rateTeam(s.games[1].players, DEFAULT_SETTINGS).rated).toHaveLength(0)
+  })
+  it('只有一場時，所有比賽與單場分數相同', () => {
+    const { players, match, settings } = sampleState()
+    const s: Store = { ...store({ id: 'g', match, players }), settings }
+    const pick = (scope: 'game' | 'all') =>
+      buildView(s, scope).rating.rated.map((r) => [r.player.number, r.scores, r.overall])
+    expect(pick('all')).toEqual(pick('game'))
+  })
+  it('同背號不同姓名會提醒', () => {
+    const { rated } = rateSeason(
+      store(game('2026-01-01', { foul: 1 }, '王小美'), game('2026-01-02', { foul: 1 }, '王曉美')),
+    )
+    expect(rated).toHaveLength(2)
+    expect(nameConflicts(rated)).toHaveLength(1)
+  })
+  it('所有比賽的評語會隨備份保存；沒有此欄位的舊備份仍可讀', () => {
+    const s = store(game('2026-01-01', { foul: 1 }))
+    s.season = { notes: { k: { strength: '整季評語' } }, starters: ['k'] }
+    expect(parseBackup(toBackup(s))).toEqual(s)
+    const { season: _, ...old } = s
+    const restored = parseBackup(JSON.stringify({ app: 'volleyball-stats-card', ...old }))!
+    expect(restored.season).toEqual({ notes: {}, starters: null })
+    expect(mergeBackup(s, restored).season).toEqual(s.season)
   })
 })

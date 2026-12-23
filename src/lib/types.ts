@@ -78,6 +78,14 @@ export interface Store {
   games: Game[]
   currentId: string
   settings: Settings
+  season: Season
+}
+
+/** 「所有比賽」專用的評語與先發，以背號＋姓名為鍵，不影響各場內容 */
+export interface Season {
+  notes: Record<string, Partial<Notes>>
+  /** null 表示自動選出賽最多的 6 位 */
+  starters: string[] | null
 }
 
 /** 目前開啟的那一場，各頁籤只需要看到這個 */

@@ -1,5 +1,5 @@
 import { DIMENSIONS } from './types'
-import type { Dim, DimScores, Player, PlayerData, Settings } from './types'
+import type { Dim, DimScores, Game, Player, PlayerData, Settings } from './types'
 
 export const DEFAULT_SETTINGS: Settings = {
   base: { serve: 70, attack: 65, receive: 95, defense: 95, block: 65, set: 60 },
@@ -10,6 +10,8 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const clamp = (n: number) => Math.min(100, Math.max(20, Math.round(n)))
 
+/** 整列都是 0 視為未出賽（開新比賽會沿用名單，不一定每人都上場） */
+export const hasRecord = (p: PlayerData) => Object.values(p.stats).some((n) => n > 0)
 export const hasSet = (p: PlayerData) => p.stats.setGood + p.stats.setBad > 0
 
 export function dimScores(p: PlayerData, { base }: Settings): DimScores {
@@ -32,8 +34,7 @@ export function excludedDims(p: PlayerData, settings: Settings): Dim[] {
   return out
 }
 
-export function overallScore(p: PlayerData, settings: Settings): number {
-  const scores = dimScores(p, settings)
+export function overallScore(p: PlayerData, settings: Settings, scores = dimScores(p, settings)): number {
   const excluded = excludedDims(p, settings)
   const dims = DIMENSIONS.map((d) => d.key).filter((d) => !excluded.includes(d))
   const total = dims.reduce((n, d) => n + settings.weight[d], 0)
@@ -47,6 +48,8 @@ export interface Rated {
   scores: DimScores
   overall: number
   excluded: Dim[]
+  /** 只有「所有比賽」才有：出賽的各場，由新到舊 */
+  history?: { game: Game; scores: DimScores; overall: number }[]
 }
 export interface TeamRating {
   rated: Rated[]
@@ -55,12 +58,17 @@ export interface TeamRating {
 }
 
 export function rateTeam(players: Player[], settings: Settings): TeamRating {
-  const rated = players.map((player) => ({
-    player,
-    scores: dimScores(player, settings),
-    overall: overallScore(player, settings),
-    excluded: excludedDims(player, settings),
-  }))
+  return summarize(
+    players.filter(hasRecord).map((player) => ({
+      player,
+      scores: dimScores(player, settings),
+      overall: overallScore(player, settings),
+      excluded: excludedDims(player, settings),
+    })),
+  )
+}
+
+export function summarize(rated: Rated[]): TeamRating {
   const mean = (f: (r: Rated) => number) =>
     rated.length ? Math.round(rated.reduce((n, r) => n + f(r), 0) / rated.length) : 0
   return {

@@ -2,6 +2,8 @@
 
 純前端工具（React + TypeScript + Tailwind CSS）。資料只存在使用者自己的瀏覽器 LocalStorage，不會上傳；換裝置或清除瀏覽資料前，請先到「比賽紀錄」下載完整備份（JSON，含所有比賽的數據與評語；還原時不變動評分設定）。CSV 只包含單場的球員數據。
 
+「全隊總覽」與「個人分析卡」可切換單場比賽或所有比賽。所有比賽的能力分數為各場平均（舉球用全部場次的到位率）；不把次數加總後再套公式，否則幾場之後分數都會頂到上下限。
+
 ## 開發
 
 需要 Node.js 22 以上。
@@ -21,6 +23,7 @@ npm run build    # 產出 dist/
 ## 程式位置
 
 - `src/lib/scoring.ts`：六維分數與綜合評分公式
+- `src/lib/season.ts`：所有比賽的彙整評分
 - `src/lib/insights.ts`：自動評語的文字與規則
 - `src/lib/csv.ts`：CSV 範本、解析、同球員加總
 - `src/components/PlayerCard.tsx`：1200×675 個人分析卡

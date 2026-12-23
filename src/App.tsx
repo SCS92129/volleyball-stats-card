@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { AppState, PlayerData } from './lib/types'
+import type { AppState, Notes, Player, PlayerData, Store } from './lib/types'
 import { KEY, MAX_STARTERS, loadStore, newGame, newPlayer, nextGame, saveStore, today } from './lib/storage'
-import { rateTeam } from './lib/scoring'
+import { playerKey } from './lib/csv'
+import { buildView, currentGame, gameLabel, nameConflicts, newestFirst } from './lib/season'
+import type { Scope } from './lib/season'
 import InputTab from './components/InputTab'
 import TeamTab from './components/TeamTab'
 import CardTab from './components/CardTab'
@@ -21,7 +23,7 @@ const tabFromHash = (): TabId => TABS.find((t) => `#${t.id}` === location.hash)?
 
 export default function App() {
   const [store, setStore] = useState(loadStore)
-  const game = store.games.find((g) => g.id === store.currentId) ?? store.games[0]
+  const game = currentGame(store)
   const state: AppState = { match: game.match, players: game.players, settings: store.settings }
   // 各頁籤的修改只寫回目前這一場
   const setState = useCallback(
@@ -54,7 +56,28 @@ export default function App() {
     })
   const [tab, setTab] = useState(tabFromHash)
   const [saved, setSaved] = useState(true)
-  const team = useMemo(() => rateTeam(state.players, state.settings), [state.players, state.settings])
+  const [scope, setScope] = useState<Scope>('game')
+  const view = useMemo(() => buildView(store, scope), [store, scope])
+  const conflicts = scope === 'all' ? nameConflicts(view.rating.rated) : []
+
+  const patchPlayer = (id: string, f: (p: Player) => Player) =>
+    setState((s) => ({ ...s, players: s.players.map((p) => (p.id === id ? f(p) : p)) }))
+  // 單場的評語與先發存在該場；所有比賽的另外存放，兩者互不影響
+  const updateNotes = (p: Player, f: (n: Partial<Notes>) => Partial<Notes>) => {
+    if (scope === 'game') return patchPlayer(p.id, (x) => ({ ...x, notes: f(x.notes) }))
+    const key = playerKey(p)
+    setStore((s) => ({
+      ...s,
+      season: { ...s.season, notes: { ...s.season.notes, [key]: f(s.season.notes[key] ?? {}) } },
+    }))
+  }
+  const toggleStarter = (p: Player) => {
+    if (scope === 'game') return patchPlayer(p.id, (x) => ({ ...x, starter: !x.starter }))
+    const key = playerKey(p)
+    const keys = view.rating.rated.filter((r) => r.player.starter).map((r) => playerKey(r.player))
+    const starters = p.starter ? keys.filter((k) => k !== key) : [...keys, key]
+    setStore((s) => ({ ...s, season: { ...s.season, starters } }))
+  }
 
   useEffect(() => setSaved(saveStore(store)), [store])
   // 同時開兩個分頁時跟上另一頁的修改，避免用舊資料蓋掉新紀錄
@@ -74,7 +97,8 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  const { match, players } = state
+  const { match } = state
+  const scoped = tab === 'team' || tab === 'card' || tab === 'settings'
   return (
     <>
       <header className="sticky top-0 z-30 border-b-4 border-blue-600 bg-slate-900 text-white">
@@ -82,7 +106,7 @@ export default function App() {
           <div className="min-w-0 md:py-3">
             <h1 className="truncate font-bold sm:text-lg">{match.team || '球隊'}｜球員個人能力分析系統</h1>
             <p className="truncate text-xs text-slate-300">
-              {[match.opponent && `VS. ${match.opponent}`, match.date, `${match.sets} 局`].filter(Boolean).join(' ｜ ')}
+              {scoped ? `${view.label} ｜ ${view.basis}` : `${gameLabel(game)} ｜ ${match.sets} 局`}
             </p>
           </div>
           <nav aria-label="主要功能" className="-mx-2 flex md:mx-0 md:ml-auto md:self-stretch">
@@ -108,6 +132,12 @@ export default function App() {
             瀏覽器無法儲存資料（可能是無痕模式或空間已滿），請先到「比賽紀錄」下載完整備份。
           </p>
         )}
+        {scoped && <ScopeBar store={store} scope={scope} setScope={setScope} setStore={setStore} />}
+        {scoped && conflicts.length > 0 && (
+          <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            同一背號有不同姓名，目前視為不同球員（{conflicts.join('；')}）。如果是同一人，請到「數據輸入」把姓名改成一致。
+          </p>
+        )}
         {tab === 'input' ? (
           <InputTab
             key={game.id}
@@ -119,20 +149,67 @@ export default function App() {
         ) : tab === 'history' ? (
           <HistoryTab store={store} setStore={setStore} onNewGame={startGame} />
         ) : tab === 'settings' ? (
-          <SettingsTab settings={state.settings} team={team} setState={setState} />
-        ) : !players.length ? (
+          <SettingsTab settings={state.settings} view={view} setState={setState} />
+        ) : !view.rating.rated.length ? (
           <div className="panel p-10 text-center">
-            <p className="mb-4 text-slate-600">還沒有球員數據。</p>
+            <p className="mb-4 text-slate-600">{scope === 'all' ? '還沒有任何比賽數據。' : '這場比賽還沒有數據。'}</p>
             <a className="btn btn-primary" href="#input">
               前往數據輸入
             </a>
           </div>
         ) : tab === 'team' ? (
-          <TeamTab key={game.id} state={state} team={team} setState={setState} />
+          <TeamTab view={view} onToggleStarter={toggleStarter} />
         ) : (
-          <CardTab key={game.id} state={state} team={team} setState={setState} />
+          <CardTab view={view} onNotes={updateNotes} />
         )}
       </main>
     </>
+  )
+}
+
+interface ScopeBarProps {
+  store: Store
+  scope: Scope
+  setScope: (s: Scope) => void
+  setStore: (f: (s: Store) => Store) => void
+}
+
+function ScopeBar({ store, scope, setScope, setStore }: ScopeBarProps) {
+  return (
+    <div className="panel mb-5 flex flex-wrap items-center gap-3 p-3">
+      <div className="flex rounded-lg border border-slate-300 p-0.5" role="group" aria-label="評分範圍">
+        {(['game', 'all'] as const).map((v) => (
+          <button
+            key={v}
+            aria-pressed={scope === v}
+            className={`rounded-md px-4 py-1.5 text-sm font-medium whitespace-nowrap ${
+              scope === v ? 'bg-slate-900 text-white' : 'text-slate-600'
+            }`}
+            onClick={() => setScope(v)}
+          >
+            {v === 'game' ? '單場比賽' : '所有比賽'}
+          </button>
+        ))}
+      </div>
+      {scope === 'game' ? (
+        <select
+          aria-label="選擇比賽"
+          className="field w-auto max-w-full min-w-56 flex-1 sm:flex-none"
+          value={currentGame(store).id}
+          onChange={(e) => {
+            const currentId = e.target.value
+            setStore((s) => ({ ...s, currentId }))
+          }}
+        >
+          {newestFirst(store.games).map((g) => (
+            <option key={g.id} value={g.id}>
+              {gameLabel(g)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <p className="text-sm text-slate-600">每位球員的分數為其出賽場次的平均。</p>
+      )}
+    </div>
   )
 }

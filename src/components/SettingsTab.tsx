@@ -1,7 +1,7 @@
 import { DIMENSIONS } from '../lib/types'
 import type { AppState, Dim, Settings } from '../lib/types'
 import { DEFAULT_SETTINGS } from '../lib/scoring'
-import type { TeamRating } from '../lib/scoring'
+import type { View } from '../lib/season'
 
 const FORMULA: Record<Dim, string> = {
   serve: '＋ 得分 × 6 － 失分 × 8 ＋ 顆數 × 0.5（最多加 10）',
@@ -14,11 +14,11 @@ const FORMULA: Record<Dim, string> = {
 
 interface Props {
   settings: Settings
-  team: TeamRating
+  view: View
   setState: (f: (s: AppState) => AppState) => void
 }
 
-export default function SettingsTab({ settings, team, setState }: Props) {
+export default function SettingsTab({ settings, view, setState }: Props) {
   const patch = (f: (s: Settings) => Settings) => setState((s) => ({ ...s, settings: f(s.settings) }))
   const slider = (kind: 'base' | 'weight', dim: Dim, label: string, min: number, max: number, step: number) => (
     <label className="flex items-center gap-3 text-sm">
@@ -99,8 +99,9 @@ export default function SettingsTab({ settings, team, setState }: Props) {
         </section>
       </div>
       <aside className="panel h-fit p-4 sm:p-5 lg:sticky lg:top-24">
-        <h2 className="mb-2 font-bold">綜合評分即時預覽</h2>
-        {[...team.rated]
+        <h2 className="font-bold">綜合評分即時預覽</h2>
+        <p className="mb-2 text-sm text-slate-600">{view.label}</p>
+        {[...view.rating.rated]
           .sort((a, b) => b.overall - a.overall)
           .map((r) => (
             <div key={r.player.id} className="flex justify-between border-t border-slate-200 py-2 text-sm">

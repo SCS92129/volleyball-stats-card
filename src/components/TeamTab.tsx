@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { DIMENSIONS, STAT_FIELDS } from '../lib/types'
-import type { AppState, Match } from '../lib/types'
+import type { Player } from '../lib/types'
 import type { Rated, TeamRating } from '../lib/scoring'
 import { MAX_STARTERS } from '../lib/storage'
+import type { View } from '../lib/season'
 import { download, renderPng, safeName } from '../lib/export'
 import RadarChart, { RadarLegend } from './RadarChart'
 
@@ -35,8 +36,7 @@ function MiniCard({ rated, team }: { rated: Rated; team: TeamRating }) {
 const POSTER_W = 1500
 const POSTER_H = 1080
 
-function TeamPoster({ starters, team, match }: { starters: Rated[]; team: TeamRating; match: Match }) {
-  const info = [match.opponent && `VS. ${match.opponent}`, match.date, `統計基準（${match.sets} 局）`]
+function TeamPoster({ starters, team, view }: { starters: Rated[]; team: TeamRating; view: View }) {
   return (
     <div
       className="flex flex-col overflow-hidden bg-[#F1F5F9] text-[#0F172A]"
@@ -45,9 +45,11 @@ function TeamPoster({ starters, team, match }: { starters: Rated[]; team: TeamRa
       <header className="flex h-[100px] shrink-0 items-center justify-between border-b-4 border-[#2563EB] bg-[#0F172A] px-8">
         <div className="min-w-0 flex-1 pr-6">
           <h2 className="truncate text-[30px] leading-tight font-bold text-white">
-            {match.team || '球隊'}｜先發球員六維能力總覽
+            {view.team || '球隊'}｜先發球員六維能力總覽
           </h2>
-          <p className="mt-1 truncate text-[17px] text-[#CBD5E1]">{info.filter(Boolean).join(' ｜ ')}</p>
+          <p className="mt-1 truncate text-[17px] text-[#CBD5E1]">
+            {view.label} ｜ 統計基準（{view.basis}）
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-3 rounded-xl border-2 border-[#3B82F6] bg-[#1E3A8A] px-5 py-1.5 whitespace-nowrap text-white">
           <span className="text-[16px] text-[#DBEAFE]">全隊平均</span>
@@ -84,7 +86,7 @@ const RAW_COLUMNS: Column[] = STAT_FIELDS.map((f) => ({
   value: (r) => r.player.stats[f.key],
 }))
 
-function Ranking({ team }: { team: TeamRating }) {
+function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
   const [raw, setRaw] = useState(false)
   const [sortKey, setSortKey] = useState('overall')
   const columns = raw ? RAW_COLUMNS : SCORE_COLUMNS
@@ -98,7 +100,10 @@ function Ranking({ team }: { team: TeamRating }) {
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
         <div>
           <h2 className="text-lg font-bold">全隊數據排名</h2>
-          <p className="text-sm text-slate-600">點選欄位名稱，依該項由高到低排名。</p>
+          <p className="text-sm text-slate-600">
+            點選欄位名稱，依該項由高到低排名。
+            {season && (raw ? '次數為各場合計。' : '能力分數為各場平均，犯規為合計。')}
+          </p>
         </div>
         <div className="flex rounded-lg border border-slate-300 p-0.5" role="group" aria-label="數據類型">
           {['能力分數', '原始次數'].map((label, i) => (
@@ -123,6 +128,7 @@ function Ranking({ team }: { team: TeamRating }) {
               <th className="px-3 py-2.5">名次</th>
               <th className="px-3 text-left">球員</th>
               <th className="px-3">位置</th>
+              {season && <th className="px-3">出賽</th>}
               {columns.map((c) => (
                 <th key={c.key} aria-sort={c === sort ? 'descending' : undefined} className="px-1">
                   <button
@@ -144,6 +150,7 @@ function Ranking({ team }: { team: TeamRating }) {
                   #{r.player.number || '－'} {r.player.name || '未命名'}
                 </td>
                 <td className="px-3 text-slate-600">{r.player.position}</td>
+                {season && <td className="px-3 text-slate-600">{r.history?.length} 場</td>}
                 {columns.map((c) => (
                   <td key={c.key} className={`px-3 ${c === sort ? 'bg-blue-50 font-bold' : ''}`}>
                     {c.value(r)}
@@ -153,7 +160,7 @@ function Ranking({ team }: { team: TeamRating }) {
             ))}
             {!raw && (
               <tr className="border-t-2 border-slate-300 bg-slate-50 text-center text-slate-700 tabular-nums">
-                <td colSpan={3} className="px-3 py-2.5 text-left font-medium">
+                <td colSpan={season ? 4 : 3} className="px-3 py-2.5 text-left font-medium">
                   全隊平均
                 </td>
                 <td className="px-3">{team.overall}</td>
@@ -171,12 +178,12 @@ function Ranking({ team }: { team: TeamRating }) {
 }
 
 interface Props {
-  state: AppState
-  team: TeamRating
-  setState: (f: (s: AppState) => AppState) => void
+  view: View
+  onToggleStarter: (p: Player) => void
 }
 
-export default function TeamTab({ state, team, setState }: Props) {
+export default function TeamTab({ view, onToggleStarter }: Props) {
+  const team = view.rating
   const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle')
   const starters = team.rated.filter((r) => r.player.starter).slice(0, MAX_STARTERS)
   const full = starters.length >= MAX_STARTERS
@@ -184,13 +191,12 @@ export default function TeamTab({ state, team, setState }: Props) {
   const exportPng = async () => {
     setStatus('busy')
     try {
-      const { match } = state
       const blob = await renderPng(
-        <TeamPoster starters={starters} team={team} match={match} />,
+        <TeamPoster starters={starters} team={team} view={view} />,
         POSTER_W,
         POSTER_H,
       )
-      download(blob, safeName(`${match.team || '球隊'}_${match.date || '未填日期'}_全隊六宮格`) + '.png')
+      download(blob, safeName(`${view.team || '球隊'}_${view.fileLabel}_全隊六宮格`) + '.png')
       setStatus('idle')
     } catch (e) {
       console.error(e)
@@ -221,12 +227,7 @@ export default function TeamTab({ state, team, setState }: Props) {
               className={`rounded-full border px-3 py-1.5 disabled:opacity-50 ${
                 p.starter ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700'
               }`}
-              onClick={() =>
-                setState((s) => ({
-                  ...s,
-                  players: s.players.map((x) => (x.id === p.id ? { ...x, starter: !x.starter } : x)),
-                }))
-              }
+              onClick={() => onToggleStarter(p)}
             >
               #{p.number || '－'} {p.name || '未命名'}
             </button>
@@ -241,7 +242,7 @@ export default function TeamTab({ state, team, setState }: Props) {
           <RadarLegend name="球員個人" />
         </div>
       </section>
-      <Ranking team={team} />
+      <Ranking team={team} season={view.scope === 'all'} />
     </div>
   )
 }

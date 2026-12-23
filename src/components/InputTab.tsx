@@ -121,7 +121,9 @@ export default function InputTab({ state, setState, onNewGame, onImportNew }: Pr
         <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
           <div>
             <h2 className="text-lg font-bold">球員數據</h2>
-            <p className="text-sm text-slate-600">欄位順序與手寫記分表相同，填入全部局數的合計次數。</p>
+            <p className="text-sm text-slate-600">
+              填入這場比賽全部局數的合計次數。整列都是 0 的球員視為未出賽，不列入評分。
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button className="btn" onClick={() => download(templateCsv(), '記分表_標準範本.csv')}>

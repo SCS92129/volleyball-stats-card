@@ -43,8 +43,8 @@ export function download(data: Blob | string, filename: string, type = 'text/csv
 
 export const safeName = (s: string) => s.replace(/[\\/:*?"<>|\s]+/g, '_')
 
-export const cardFilename = (p: { number: string; name: string }) =>
-  safeName(`${p.number || '無背號'}_${p.name || '未命名'}_能力分析卡`) + '.png'
+export const cardFilename = (p: { number: string; name: string }, season = false) =>
+  safeName(`${p.number || '無背號'}_${p.name || '未命名'}_${season ? '所有比賽' : ''}能力分析卡`) + '.png'
 
 /** 檔名重複時加上序號，避免 ZIP 內互相覆蓋 */
 export function uniqueName(name: string, used: Set<string>): string {

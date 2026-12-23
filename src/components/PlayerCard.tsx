@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from 'react'
 import { DIMENSIONS } from '../lib/types'
-import type { Dim, Match, NoteKey, Stats } from '../lib/types'
+import type { Dim, NoteKey, Stats } from '../lib/types'
 import type { Rated, TeamRating } from '../lib/scoring'
 import { hasSet } from '../lib/scoring'
+import type { View } from '../lib/season'
 import { draftNotes } from '../lib/insights'
 import RadarChart, { RadarLegend } from './RadarChart'
 import EditableText from './EditableText'
@@ -28,16 +29,20 @@ export const NOTE_ROWS: { key: NoteKey; label: string; tag: string }[] = [
 interface Props {
   rated: Rated
   team: TeamRating
-  match: Match
+  view: View
   onNote?: (key: NoteKey, text: string) => void
   onOverflow?: (overflow: boolean) => void
 }
 
-export default function PlayerCard({ rated, team, match, onNote, onOverflow }: Props) {
-  const { player, scores, overall, excluded } = rated
+export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Props) {
+  const { player, scores, overall, excluded, history } = rated
   const s = player.stats
   const notes = { ...draftNotes(rated), ...player.notes }
   const name = player.name || '未命名'
+  // 所有比賽時以這位球員實際出賽的場次為準
+  const basis = history
+    ? `${history.length} 場，共 ${history.reduce((n, h) => n + h.game.match.sets, 0)} 局`
+    : view.basis
   const notesRef = useRef<HTMLDivElement>(null)
 
   // 評語較長時逐級縮小字級，避免超出卡片
@@ -67,10 +72,10 @@ export default function PlayerCard({ rated, team, match, onNote, onOverflow }: P
       <header className="flex h-[96px] shrink-0 items-center justify-between border-b-4 border-[#2563EB] bg-[#0F172A] px-7">
         <div className="min-w-0 flex-1 pr-6">
           <h2 className="truncate text-[28px] leading-tight font-bold text-white">
-            {match.team || '球隊'}｜個人六維能力分析卡
+            {view.team || '球隊'}｜個人六維能力分析卡
           </h2>
           <p className="mt-1 truncate text-[17px] text-[#CBD5E1]">
-            背號 #{player.number || '－'} {name} ｜ {player.position} ｜ 統計基準（{match.sets} 局）
+            背號 #{player.number || '－'} {name} ｜ {player.position} ｜ 統計基準（{basis}） ｜ {view.label}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3 rounded-xl border-2 border-[#3B82F6] bg-[#1E3A8A] px-5 py-1.5 whitespace-nowrap">
@@ -90,7 +95,14 @@ export default function PlayerCard({ rated, team, match, onNote, onOverflow }: P
 
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <section className="shrink-0 rounded-xl border border-[#E2E8F0] bg-white px-5 py-3">
-            <h3 className="mb-1 text-[17px] font-bold">記分表原始數據摘要</h3>
+            <h3 className="mb-1 text-[17px] font-bold">
+              記分表原始數據摘要
+              {history && (
+                <span className="ml-2 text-[13px] font-normal text-[#64748B]">
+                  次數為 {history.length} 場合計，分數為各場平均
+                </span>
+              )}
+            </h3>
             {DIMENSIONS.map((d) => (
               <div key={d.key} className="flex h-[27px] items-center text-[15px] whitespace-nowrap">
                 <span className="w-[56px] font-semibold">{d.label}</span>

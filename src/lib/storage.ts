@@ -1,5 +1,5 @@
 import { DIMENSIONS, POSITIONS, STAT_FIELDS, emptyStats } from './types'
-import type { AppState, DimScores, Game, Player, PlayerData, Store } from './types'
+import type { AppState, DimScores, Game, Notes, Player, PlayerData, Store } from './types'
 import { DEFAULT_SETTINGS } from './scoring'
 import { sampleState } from './sample'
 
@@ -35,6 +35,11 @@ function dims(raw: unknown, fallback: DimScores, max: number): DimScores {
   ) as DimScores
 }
 
+const cleanNotes = (raw: any): Partial<Notes> =>
+  Object.fromEntries(
+    ['strength', 'weakness', 'training'].filter((k) => typeof raw?.[k] === 'string').map((k) => [k, raw[k]]),
+  )
+
 /** 逐欄檢查，避免舊版或損毀的資料讓整頁無法開啟 */
 export function sanitize(raw: any): AppState {
   if (!raw || !Array.isArray(raw.players)) return sampleState()
@@ -57,11 +62,7 @@ export function sanitize(raw: any): AppState {
       name: str(p?.name),
       position: POSITIONS.includes(p?.position) ? p.position : '大砲',
       starter: Boolean(p?.starter),
-      notes: Object.fromEntries(
-        ['strength', 'weakness', 'training']
-          .filter((k) => typeof p?.notes?.[k] === 'string')
-          .map((k) => [k, p.notes[k]]),
-      ),
+      notes: cleanNotes(p?.notes),
       stats: Object.fromEntries(STAT_FIELDS.map((f) => [f.key, int(p?.stats?.[f.key])])) as Player['stats'],
     })),
   }
@@ -80,7 +81,7 @@ export const nextGame = ({ match, players }: Game): Game =>
 
 const storeFrom = ({ match, players, settings }: AppState): Store => {
   const game = newGame({ match, players })
-  return { games: [game], currentId: game.id, settings }
+  return { games: [game], currentId: game.id, settings, season: { notes: {}, starters: null } }
 }
 
 /** 不是有效的多場資料時回傳 null */
@@ -102,6 +103,13 @@ export function sanitizeStore(raw: any): Store | null {
     games,
     currentId: ids.has(raw.currentId) ? raw.currentId : games[0].id,
     settings: sanitize({ players: [], settings: raw.settings }).settings,
+    // 較早的紀錄與備份沒有這一項
+    season: {
+      notes: Object.fromEntries(Object.entries(raw.season?.notes ?? {}).map(([k, v]) => [k, cleanNotes(v)])),
+      starters: Array.isArray(raw.season?.starters)
+        ? raw.season.starters.filter((k: unknown) => typeof k === 'string')
+        : null,
+    },
   }
 }
 
@@ -163,5 +171,12 @@ export function mergeBackup(store: Store, backup: Store): Store {
     incoming.delete(g.id)
     return replacement ?? g
   })
-  return { ...store, games: [...games, ...incoming.values()] }
+  return {
+    ...store,
+    games: [...games, ...incoming.values()],
+    season: {
+      notes: { ...store.season.notes, ...backup.season.notes },
+      starters: store.season.starters ?? backup.season.starters,
+    },
+  }
 }

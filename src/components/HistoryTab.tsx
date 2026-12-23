@@ -68,7 +68,7 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
                   </p>
                   <p className="text-sm text-slate-600">
                     {match.sets} 局 ｜ {players.length} 位球員
-                    {players.length > 0 && ` ｜ 全隊平均 ${team.overall}`}
+                    {team.rated.length > 0 && ` ｜ 全隊平均 ${team.overall}`}
                   </p>
                 </div>
                 <div className="flex gap-2">
