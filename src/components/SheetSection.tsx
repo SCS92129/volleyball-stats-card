@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { STAT_FIELDS, emptyStats } from '../lib/types'
-import type { Player, Stats } from '../lib/types'
+import type { Player, StatKey, Stats } from '../lib/types'
 import { hasRecord } from '../lib/scoring'
 import { SheetError, readSheet } from '../lib/sheetPdf'
 import type { SheetReading } from '../lib/sheetPdf'
+import type { Layout } from '../lib/tally'
 import { SHEET_TYPES, deleteSheet, loadSheet, openSheet, saveSheet } from '../lib/sheetStore'
 import type { SheetFile } from '../lib/sheetStore'
-import { COLS } from '../lib/tally'
 
 export interface SheetResult {
   /** 既有球員以 id 對應；新球員的 id 不在名單內 */
@@ -26,7 +26,10 @@ type Person = Pick<Player, 'id' | 'number' | 'name'>
 const SKIP = 'skip'
 const SET_NAMES = ['一', '二', '三', '四', '五']
 // 與原圖欄寬成比例，輸入格才會正對著手寫內容
-const GRID = { gridTemplateColumns: COLS.slice(1).map((x, i) => `${(x - COLS[i]).toFixed(1)}fr`).join(' ') }
+const grid = ({ cols }: Layout) => ({
+  gridTemplateColumns: cols.slice(1).map((x, i) => `${(x - cols[i]).toFixed(1)}fr`).join(' '),
+})
+const FIELD = Object.fromEntries(STAT_FIELDS.map((f) => [f.key, f])) as Record<StatKey, (typeof STAT_FIELDS)[number]>
 
 export default function SheetSection({ gameId, players, onApply }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -116,7 +119,7 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
       const mine = rows.filter((r) => r.who === p.id)
       if (!mine.length) return []
       const stats = emptyStats()
-      for (const r of mine) STAT_FIELDS.forEach((f, i) => (stats[f.key] += r.counts[i]))
+      for (const r of mine) r.layout.fields.forEach((k, i) => (stats[k] += r.counts[i]))
       return [{ id: p.id, number: p.number, name: p.name, stats }]
     })
     if (!totals.length) {
@@ -147,6 +150,9 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <a className="btn" href={`${import.meta.env.BASE_URL}score-sheet.pdf`} download="動機女排比賽數據記分表.pdf">
+            下載空白記分表
+          </a>
           {file && (
             <>
               <button
@@ -278,9 +284,9 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
                 </label>
                 <div className="overflow-x-auto">
                   <div className={`min-w-[760px] ${r.who === SKIP ? 'opacity-40' : ''}`}>
-                    <div className="grid text-center text-[11px] text-slate-600" style={GRID}>
+                    <div className="grid text-center text-[11px] text-slate-600" style={grid(r.layout)}>
                       <span>背號</span>
-                      {STAT_FIELDS.map((f) => (
+                      {r.layout.fields.map((k) => FIELD[k]).map((f) => (
                         <span key={f.key} className="leading-tight">
                           {f.label.replace(f.short, '')}
                           <br />
@@ -289,9 +295,9 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
                       ))}
                     </div>
                     <img src={r.image} alt={`第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列原圖`} className="block w-full" />
-                    <div className="mt-1 grid" style={GRID}>
+                    <div className="mt-1 grid" style={grid(r.layout)}>
                       <span />
-                      {STAT_FIELDS.map((f, c) => (
+                      {r.layout.fields.map((k) => FIELD[k]).map((f, c) => (
                         <span key={f.key} className="px-0.5">
                           <input
                             aria-label={`第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列 ${f.label}`}

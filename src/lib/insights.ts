@@ -8,7 +8,7 @@ const LABEL = Object.fromEntries(DIMENSIONS.map((d) => [d.key, d.label])) as Rec
 const RECORDED: Record<Dim, (s: Stats) => boolean> = {
   serve: (s) => s.serveCount + s.servePoint + s.serveError > 0,
   attack: (s) => s.attackPoint + s.attackError > 0,
-  // 記分表只記接發與防守的失誤，0 次代表零失誤
+  // 只記失誤的場次，0 次代表零失誤；有記到位卻沒有觸球的情況由 noTouch 排除
   receive: () => true,
   defense: () => true,
   block: (s) => s.blockPoint + s.blockError > 0,
@@ -19,9 +19,13 @@ const FACT: Record<Dim, (s: Stats) => string> = {
   serve: (s) => `發球 ${s.serveCount} 顆，得 ${s.servePoint} 失 ${s.serveError}`,
   attack: (s) => `攻擊得 ${s.attackPoint} 失 ${s.attackError}`,
   receive: (s) =>
-    s.receiveError + s.receiveOff ? `接發失分 ${s.receiveError}、未到位 ${s.receiveOff}` : '接發零失誤',
+    s.receiveGood
+      ? `接發到位 ${s.receiveGood}、未到位 ${s.receiveOff}、失分 ${s.receiveError}`
+      : s.receiveError + s.receiveOff ? `接發失分 ${s.receiveError}、未到位 ${s.receiveOff}` : '接發零失誤',
   defense: (s) =>
-    s.defenseError + s.defenseOff ? `防守失分 ${s.defenseError}、未到位 ${s.defenseOff}` : '防守零失誤',
+    s.defenseGood
+      ? `防守到位 ${s.defenseGood}、未到位 ${s.defenseOff}、失分 ${s.defenseError}`
+      : s.defenseError + s.defenseOff ? `防守失分 ${s.defenseError}、未到位 ${s.defenseOff}` : '防守零失誤',
   block: (s) => `攔網得 ${s.blockPoint} 失 ${s.blockError}`,
   set: (s) => `舉球到位 ${s.setGood}、沒到位 ${s.setBad}`,
 }
@@ -37,23 +41,23 @@ const TRAINING: Record<Dim, string> = {
 
 export function draftNotes({ player, scores, excluded }: Rated): Notes {
   const s = player.stats
-  if (Object.values(s).every((n) => n === 0)) {
+  const ranked = DIMENSIONS.map((d) => d.key)
+    .filter((d) => RECORDED[d](s) && !excluded.includes(d))
+    .sort((a, b) => scores[b] - scores[a])
+  if (!ranked.length || Object.values(s).every((n) => n === 0)) {
     return {
       strength: '本場尚無紀錄，待累積數據後判讀。',
       weakness: '本場尚無紀錄，待累積數據後判讀。',
       training: '維持基本動作訓練，並安排上場機會以累積數據。',
     }
   }
-  const ranked = DIMENSIONS.map((d) => d.key)
-    .filter((d) => RECORDED[d](s) && !excluded.includes(d))
-    .sort((a, b) => scores[b] - scores[a])
   const top = ranked.slice(0, Math.min(2, Math.ceil(ranked.length / 2)))
   const low = ranked.slice(top.length).slice(-2).reverse()
   const names = (ds: Dim[]) => ds.map((d) => `${LABEL[d]}（${scores[d]}）`).join('與')
   const facts = (ds: Dim[]) => ds.map((d) => FACT[d](s)).join('；')
   return {
     strength: `${names(top)}表現最佳：${facts(top)}，是隊上可以倚重的環節。`,
-    weakness: `${names(low)}相對較弱：${facts(low)}，優先降低失誤並提升穩定度。`,
-    training: `${low.map((d) => TRAINING[d]).join('；')}。`,
+    weakness: !low.length ? '其他項目的紀錄還不足，待累積數據後判讀。' : `${names(low)}相對較弱：${facts(low)}，優先降低失誤並提升穩定度。`,
+    training: !low.length ? '維持基本動作訓練，並安排上場機會以累積數據。' : `${low.map((d) => TRAINING[d]).join('；')}。`,
   }
 }

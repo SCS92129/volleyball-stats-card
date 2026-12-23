@@ -54,6 +54,7 @@ export function sanitize(raw: any): AppState {
     settings: {
       base: dims(raw.settings?.base, DEFAULT_SETTINGS.base, 100),
       weight: dims(raw.settings?.weight, DEFAULT_SETTINGS.weight, 3),
+      offCredit: Math.min(100, int(raw.settings?.offCredit, DEFAULT_SETTINGS.offCredit)),
       excludeUnset: raw.settings?.excludeUnset ?? DEFAULT_SETTINGS.excludeUnset,
       liberoExclude: raw.settings?.liberoExclude ?? DEFAULT_SETTINGS.liberoExclude,
     },

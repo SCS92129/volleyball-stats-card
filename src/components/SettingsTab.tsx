@@ -6,8 +6,8 @@ import type { View } from '../lib/season'
 const FORMULA: Record<Dim, string> = {
   serve: '＋ 得分 × 6 － 失分 × 8 ＋ 顆數 × 0.5（最多加 10）',
   attack: '＋ 得分 × 4 － 失分 × 6',
-  receive: '－ 失分 × 8 － 未到位 × 3',
-  defense: '－ 失分 × 8 － 未到位 × 3',
+  receive: '',
+  defense: '',
   block: '＋ 得分 × 8 － 失分 × 6',
   set: '（僅用於未舉球者；有舉球者為 到位 ÷ 總次數 × 100）',
 }
@@ -77,7 +77,9 @@ export default function SettingsTab({ settings, view, setState }: Props) {
               <p className="mb-2">
                 <span className="mr-3 font-bold">{d.label}</span>
                 <span className="text-sm text-slate-600">
-                  {settings.base[d.key]} {FORMULA[d.key]}
+                  {d.key === 'receive' || d.key === 'defense'
+                    ? `（到位 × 100 ＋ 未到位 × ${settings.offCredit}）÷ 總次數；沒有到位紀錄的比賽：${settings.base[d.key]} － 失分 × 8 － 未到位 × 3`
+                    : `${settings.base[d.key]} ${FORMULA[d.key]}`}
                 </span>
               </p>
               <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
@@ -95,6 +97,27 @@ export default function SettingsTab({ settings, view, setState }: Props) {
             '未舉球者不計入舉球',
             `關閉時，沒有舉球紀錄的球員以基準分 ${settings.base.set} 計入綜合評分。`,
           )}
+          <label className="block">
+            <span className="block font-medium">接發、防守「未到位」折算</span>
+            <span className="flex items-center gap-3 text-sm">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={settings.offCredit}
+                className="min-w-0 max-w-sm flex-1 accent-blue-600"
+                onChange={(e) => {
+                  const offCredit = Number(e.target.value)
+                  patch((s) => ({ ...s, offCredit }))
+                }}
+              />
+              <output className="w-10 text-right font-bold tabular-nums">{settings.offCredit}</output>
+            </span>
+            <span className="block text-sm text-slate-600">
+              到位算 100 分、失分算 0 分。有記到位的比賽中，完全沒有觸球的球員顯示「無紀錄」，該項不計入綜合評分與全隊平均。
+            </span>
+          </label>
           <p className="text-sm text-slate-600">各項分數限制在 20–100；犯規失分不列入任何分數。</p>
         </section>
       </div>

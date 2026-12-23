@@ -1,12 +1,42 @@
 import { STAT_FIELDS } from './types'
+import type { StatKey } from './types'
 
 /** 一筆畫；座標為 PDF 點（原點在左下） */
 export type Stroke = [number, number][]
 
-/** 記分表 v2 的欄位邊界：背號、14 個數據欄（單位為 A4 橫式的 PDF 點） */
-export const COLS = [
-  27.1, 69.8, 111.1, 152.4, 193.2, 240.2, 286.6, 333.6, 380.2, 427.2, 473.8, 520.6, 567.1, 614.2, 660.7, 707.3,
-]
+/** 欄位邊界（背號＋各數據欄，單位為 A4 橫式的 PDF 點）與對應的數據 */
+export interface Layout {
+  cols: number[]
+  fields: StatKey[]
+}
+const KEYS = STAT_FIELDS.map((f) => f.key)
+export const LAYOUTS = {
+  /** 接發、防守沒有「到位」欄 */
+  v2: {
+    cols: [
+      27.1, 69.8, 111.1, 152.4, 193.2, 240.2, 286.6, 333.6, 380.2, 427.2, 473.8, 520.6, 567.1, 614.2, 660.7, 707.3,
+    ],
+    fields: KEYS.filter((k) => k !== 'receiveGood' && k !== 'defenseGood'),
+  },
+  /** public/score-sheet.pdf */
+  v3: {
+    cols: [
+      27.7, 65.7, 105.4, 145.1, 184.8, 224.4, 264.1, 303.8, 343.5, 398.5, 438.2, 477.9, 532.9, 572.6, 612.2, 667.2,
+      722.2, 761.9,
+    ],
+    fields: KEYS,
+  },
+} satisfies Record<string, Layout>
+
+/** 新版每局有 3 個單獨的「到位」（接發、防守、舉球），v2 只有舉球 1 個；以「沒到位」的數量為局數基準 */
+export function detectLayout(text: string): Layout {
+  const t = text.replace(/\s/g, '')
+  const count = (word: string) => t.split(word).length - 1
+  const sets = count('沒到位')
+  const good = count('到位') - count('未到位') - sets
+  return sets > 0 && good >= sets * 2 ? LAYOUTS.v3 : LAYOUTS.v2
+}
+
 export const PAGE_WIDTH = 841.92
 export const ROW_HEIGHT = 17.4
 const ROWS = 10
@@ -19,6 +49,7 @@ export interface SetTable {
   page: number
   titleY: number
   scale: number
+  layout: Layout
 }
 
 export interface TallyRow {
@@ -27,6 +58,8 @@ export interface TallyRow {
   row: number
   /** 該列的裁切範圍，PDF 點 */
   box: { left: number; right: number; top: number; bottom: number }
+  layout: Layout
+  /** 與 layout.fields 同順序 */
   counts: number[]
   /** 可能數錯、需要特別核對的欄位 */
   suspect: boolean[]
@@ -52,10 +85,10 @@ const outside = (a: number, b: number, lo: number, hi: number) =>
 
 /** 正字一劃算一次：每筆依中心點歸入儲存格，格內筆畫數即次數 */
 export function countTally(strokes: Stroke[], table: SetTable): TallyRow[] {
-  const { scale, titleY, set, page } = table
+  const { scale, titleY, set, page, layout } = table
   const top = titleY - TITLE_TO_ROWS * scale
   const height = ROW_HEIGHT * scale
-  const cols = COLS.map((x) => x * scale)
+  const cols = layout.cols.map((x) => x * scale)
   const rows = new Map<number, TallyRow>()
 
   for (const stroke of strokes) {
@@ -72,8 +105,9 @@ export function countTally(strokes: Stroke[], table: SetTable): TallyRow[] {
       page,
       row,
       box,
-      counts: STAT_FIELDS.map(() => 0),
-      suspect: STAT_FIELDS.map(() => false),
+      layout,
+      counts: layout.fields.map(() => 0),
+      suspect: layout.fields.map(() => false),
     }
     rows.set(row, entry)
     if (col === 0) continue // 背號由使用者對照原圖選擇

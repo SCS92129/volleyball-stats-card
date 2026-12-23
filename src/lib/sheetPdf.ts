@@ -1,5 +1,5 @@
 import type { PDFPageProxy } from 'pdfjs-dist'
-import { PAGE_WIDTH, countTally } from './tally'
+import { PAGE_WIDTH, countTally, detectLayout } from './tally'
 import type { SetTable, Stroke, TallyRow } from './tally'
 
 type Pdfjs = typeof import('pdfjs-dist')
@@ -68,12 +68,24 @@ async function readStrokes(page: PDFPageProxy, OPS: Pdfjs['OPS']): Promise<Strok
 async function findTables(page: PDFPageProxy, pageNumber: number): Promise<SetTable[]> {
   const scale = page.getViewport({ scale: 1 }).width / PAGE_WIDTH
   const { items } = await page.getTextContent()
-  const tables: SetTable[] = []
+  // 「第一局」可能因字型分段被拆成多個文字項目，先接起來再找，並記住每個字元的高度
+  let text = ''
+  const heights: number[] = []
   for (const item of items) {
-    const m = 'str' in item && /第\s*([一二三四五])\s*局/.exec(item.str)
-    if (m) tables.push({ set: '一二三四五'.indexOf(m[1]) + 1, page: pageNumber, titleY: item.transform[5], scale })
+    if (!('str' in item)) continue
+    // 有些 PDF 把「一」「二」存成外觀相同的部首字元（⼀、⼆），先轉回一般字
+    const str = item.str.normalize('NFKC')
+    text += str
+    for (let i = 0; i < str.length; i++) heights.push(item.transform[5])
   }
-  return tables
+  const layout = detectLayout(text)
+  return [...text.matchAll(/第\s*([一二三四五])\s*局/g)].map((m) => ({
+    set: '一二三四五'.indexOf(m[1]) + 1,
+    page: pageNumber,
+    titleY: heights[m.index],
+    scale,
+    layout,
+  }))
 }
 
 export interface SheetReading {

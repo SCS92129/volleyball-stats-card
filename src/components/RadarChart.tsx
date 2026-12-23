@@ -1,5 +1,5 @@
 import { DIMENSIONS } from '../lib/types'
-import type { DimScores } from '../lib/types'
+import type { Dim, DimScores } from '../lib/types'
 import { diffColor, formatDiff } from '../lib/scoring'
 
 const R = 140
@@ -22,12 +22,14 @@ interface Props {
   scores: DimScores
   average: DimScores
   name: string
+  /** 沒有觸球紀錄的項目：不顯示分數與差距 */
+  noTouch?: Dim[]
   /** 精簡版：放大字級、不顯示差距與刻度文字 */
   compact?: boolean
 }
 
-export default function RadarChart({ scores, average, name, compact }: Props) {
-  const summary = DIMENSIONS.map((d) => `${d.label} ${scores[d.key]}（平均 ${average[d.key]}）`).join('、')
+export default function RadarChart({ scores, average, name, compact, noTouch = [] }: Props) {
+  const summary = DIMENSIONS.map((d) => `${d.label} ${noTouch.includes(d.key) ? '無紀錄' : scores[d.key]}（平均 ${average[d.key]}）`).join('、')
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
@@ -79,20 +81,21 @@ export default function RadarChart({ scores, average, name, compact }: Props) {
         const x = vx + side * 14
         // 兩行標籤的第一行基線
         const y = i === 0 ? vy - 34 : i === 3 ? vy + 26 : vy - 4
+        const empty = noTouch.includes(d.key)
         const diff = scores[d.key] - average[d.key]
         return (
           <g key={d.key}>
-            <circle cx={px} cy={py} r={4.5} fill="#2563EB" stroke="#fff" strokeWidth={2}>
-              <title>{`${d.label}：個人 ${scores[d.key]}，全隊平均 ${average[d.key]}`}</title>
+            <circle cx={px} cy={py} r={4.5} fill={empty ? '#94A3B8' : '#2563EB'} stroke="#fff" strokeWidth={2}>
+              <title>{`${d.label}：個人 ${empty ? '無紀錄' : scores[d.key]}，全隊平均 ${average[d.key]}`}</title>
             </circle>
             <text textAnchor={side === 0 ? 'middle' : side > 0 ? 'start' : 'end'} fill="#0F172A">
               <tspan x={x} y={y} fontSize={compact ? 19 : 15} fontWeight={600} fill="#475569">
                 {d.label}
               </tspan>
-              <tspan x={x} y={y + 23} fontSize={compact ? 23 : 20} fontWeight={700}>
-                {scores[d.key]}
+              <tspan x={x} y={y + 23} fontSize={empty ? 16 : compact ? 23 : 20} fontWeight={empty ? 600 : 700} fill={empty ? '#64748B' : undefined}>
+                {empty ? '無紀錄' : scores[d.key]}
               </tspan>
-              {!compact && (
+              {!compact && !empty && (
                 <tspan dx={4} fontSize={14} fontWeight={600} fill={diffColor(diff)}>
                   ({formatDiff(diff)})
                 </tspan>

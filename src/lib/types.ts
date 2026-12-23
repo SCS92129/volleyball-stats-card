@@ -10,8 +10,10 @@ export const STAT_FIELDS = [
   { key: 'attackError', label: '攻擊失分', short: '失分', group: '攻擊／吊球' },
   { key: 'receiveError', label: '接發失分', short: '失分', group: '接發' },
   { key: 'receiveOff', label: '接發未到位', short: '未到位', group: '接發' },
+  { key: 'receiveGood', label: '接發到位', short: '到位', group: '接發' },
   { key: 'defenseError', label: '防守失分', short: '失分', group: '防守' },
   { key: 'defenseOff', label: '防守未到位', short: '未到位', group: '防守' },
+  { key: 'defenseGood', label: '防守到位', short: '到位', group: '防守' },
   { key: 'blockPoint', label: '攔網得分', short: '得分', group: '攔網' },
   { key: 'blockError', label: '攔網失分', short: '失分', group: '攔網' },
   { key: 'setGood', label: '舉球到位', short: '到位', group: '舉球' },
@@ -63,6 +65,8 @@ export interface Match {
 export interface Settings {
   base: DimScores
   weight: DimScores
+  /** 接發、防守「未到位」折算的分數；到位為 100、失分為 0 */
+  offCredit: number
   excludeUnset: boolean
   liberoExclude: boolean
 }

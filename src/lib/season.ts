@@ -1,7 +1,10 @@
 import { DIMENSIONS, STAT_FIELDS, emptyStats } from './types'
 import type { DimScores, Game, Player, Store } from './types'
-import { dimScores, excludedDims, hasRecord, hasSet, overallScore, rateTeam, summarize } from './scoring'
-import type { Rated, TeamRating } from './scoring'
+import {
+  NO_TOUCH_SCORE, PASS_DIMS, clamp, dimScores, excludedDims, hasRecord, hasSet, overallScore, passRate, ratePlayer,
+  rateTeam, summarize, touches, trackedIn,
+} from './scoring'
+import type { PassDim, Rated, TeamRating, Tracked } from './scoring'
 import { playerKey } from './csv'
 import { MAX_STARTERS } from './storage'
 
@@ -18,10 +21,13 @@ export const gameLabel = ({ match }: Game) => `${match.date || '未填日期'} V
  * 所有比賽的能力分數＝各場分數的平均。
  * 不能把次數加總後直接套公式：得失分會隨場次累積，幾場之後就全部頂到 100 或 20。
  * 舉球本來就是比率，因此用全部場次的到位率，沒舉球的場次不會把分數拉向基準分。
+ * 接發與防守同理：有到位紀錄的場次合併計算比率，再與沒有到位紀錄的舊場次依場數平均。
  */
 export function rateSeason({ games, settings, season }: Store): TeamRating {
   const groups = new Map<string, { game: Game; player: Player }[]>()
+  const trackedBy = new Map<Game, Tracked>()
   for (const game of newestFirst(games)) {
+    trackedBy.set(game, trackedIn(game.players))
     for (const player of game.players.filter(hasRecord)) {
       const key = playerKey(player)
       groups.set(key, [...(groups.get(key) ?? []), { game, player }])
@@ -42,22 +48,42 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
       starter: false,
     }
     const history = played.map(({ game, player: p }) => {
-      const scores = dimScores(p, settings)
-      return { game, scores, overall: overallScore(p, settings, scores) }
+      const { scores, overall, noTouch } = ratePlayer(p, settings, trackedBy.get(game)!)
+      return { game, scores, overall, noTouch }
     })
+    const isTracked = (d: PassDim) => played.some(({ game }) => trackedBy.get(game)![d])
+    const tracked: Tracked = { receive: isTracked('receive'), defense: isTracked('defense') }
+    const passScore = (d: PassDim): number | null => {
+      const legacy = history.filter(({ game }) => !trackedBy.get(game)![d]).map((h) => h.scores[d])
+      const counted = played.filter(({ game, player: p }) => trackedBy.get(game)![d] && touches(p, d))
+      if (!legacy.length && !counted.length) return null
+      const pooled = emptyStats()
+      for (const { player: p } of counted) for (const f of STAT_FIELDS) pooled[f.key] += p.stats[f.key]
+      const rate = counted.length ? clamp(passRate({ ...player, stats: pooled }, d, settings.offCredit)) : 0
+      return Math.round(
+        (rate * counted.length + legacy.reduce((n, v) => n + v, 0)) / (counted.length + legacy.length),
+      )
+    }
+    const pass = { receive: passScore('receive'), defense: passScore('defense') }
+    const noTouch = PASS_DIMS.filter((d) => pass[d] === null)
     const scores = Object.fromEntries(
       DIMENSIONS.map(({ key: d }) => [
         d,
-        d === 'set' && hasSet(player)
-          ? dimScores(player, settings).set
-          : Math.round(history.reduce((n, h) => n + h.scores[d], 0) / history.length),
+        d === 'receive' || d === 'defense'
+          ? (pass[d] ?? NO_TOUCH_SCORE)
+          : d === 'set' && hasSet(player)
+            ? dimScores(player, settings).set
+            : Math.round(history.reduce((n, h) => n + h.scores[d], 0) / history.length),
       ]),
     ) as DimScores
+    const excluded = excludedDims(player, settings, noTouch)
     return {
       player,
       scores,
-      overall: overallScore(player, settings, scores),
-      excluded: excludedDims(player, settings),
+      overall: overallScore(player, settings, scores, excluded),
+      excluded,
+      tracked,
+      noTouch,
       history,
     }
   })

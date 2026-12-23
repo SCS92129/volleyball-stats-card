@@ -27,7 +27,7 @@ function MiniCard({ rated, team }: { rated: Rated; team: TeamRating }) {
         </div>
       </div>
       <div className="mt-2 min-h-0 flex-1">
-        <RadarChart compact scores={scores} average={team.average} name={player.name} />
+        <RadarChart compact scores={scores} average={team.average} name={player.name} noTouch={rated.noTouch} />
       </div>
     </div>
   )
@@ -74,10 +74,12 @@ interface Column {
   key: string
   label: string
   value: (r: Rated) => number
+  /** 沒有紀錄時顯示「－」並排在最後 */
+  empty?: (r: Rated) => boolean
 }
 const SCORE_COLUMNS: Column[] = [
   { key: 'overall', label: '綜合評分', value: (r) => r.overall },
-  ...DIMENSIONS.map((d) => ({ key: d.key, label: d.label, value: (r: Rated) => r.scores[d.key] })),
+  ...DIMENSIONS.map((d) => ({ key: d.key, label: d.label, value: (r: Rated) => (r.noTouch.includes(d.key) ? -1 : r.scores[d.key]), empty: (r: Rated) => r.noTouch.includes(d.key) })),
   { key: 'foul', label: '犯規失分', value: (r) => r.player.stats.foul },
 ]
 const RAW_COLUMNS: Column[] = STAT_FIELDS.map((f) => ({
@@ -153,7 +155,7 @@ function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
                 {season && <td className="px-3 text-slate-600">{r.history?.length} 場</td>}
                 {columns.map((c) => (
                   <td key={c.key} className={`px-3 ${c === sort ? 'bg-blue-50 font-bold' : ''}`}>
-                    {c.value(r)}
+                    {c.empty?.(r) ? '－' : c.value(r)}
                   </td>
                 ))}
               </tr>

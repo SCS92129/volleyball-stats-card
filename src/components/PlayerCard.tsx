@@ -35,8 +35,13 @@ interface Props {
 }
 
 export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Props) {
-  const { player, scores, overall, excluded, history } = rated
+  const { player, scores, overall, excluded, history, tracked, noTouch } = rated
   const s = player.stats
+  const raw = (d: Dim) => [
+    ...RAW[d](s),
+    ...(d === 'receive' && tracked.receive ? [`到位 ${s.receiveGood}`] : []),
+    ...(d === 'defense' && tracked.defense ? [`到位 ${s.defenseGood}`] : []),
+  ]
   const notes = { ...draftNotes(rated), ...player.notes }
   const name = player.name || '未命名'
   // 所有比賽時以這位球員實際出賽的場次為準
@@ -61,6 +66,8 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
 
   const remarks = [
     excluded.includes('serve') && '自由球員：綜合評分不計入發球與攔網',
+    noTouch.length > 0 &&
+      `無${noTouch.map((d) => (d === 'receive' ? '接發' : '防守')).join('、')}紀錄：綜合評分不計入`,
     excluded.includes('set') && '未舉球：綜合評分不計入舉球',
   ].filter(Boolean)
 
@@ -88,7 +95,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
         <section className="flex w-[540px] shrink-0 flex-col rounded-xl border border-[#E2E8F0] bg-white px-4 py-3">
           <h3 className="text-[17px] font-bold">六維能力雷達圖</h3>
           <div className="min-h-0 flex-1 py-1">
-            <RadarChart scores={scores} average={team.average} name={name} />
+            <RadarChart scores={scores} average={team.average} name={name} noTouch={noTouch} />
           </div>
           <RadarLegend name={`#${player.number || '－'} ${name}`} />
         </section>
@@ -106,7 +113,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
             {DIMENSIONS.map((d) => (
               <div key={d.key} className="flex h-[27px] items-center text-[15px] whitespace-nowrap">
                 <span className="w-[56px] font-semibold">{d.label}</span>
-                {RAW[d.key](s).map((t) => (
+                {raw(d.key).map((t) => (
                   <span key={t} className="flex w-[112px] items-center text-[#475569]">
                     <span className="mr-3 text-[#CBD5E1]">｜</span>
                     {t}
@@ -115,7 +122,9 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
                 {d.key === 'set' && !hasSet(player) && (
                   <span className="text-[13px] text-[#64748B]">（未舉球，採基準分）</span>
                 )}
-                <span className="ml-auto font-bold">{scores[d.key]} 分</span>
+                <span className="ml-auto font-bold">
+                  {noTouch.includes(d.key) ? '無紀錄' : `${scores[d.key]} 分`}
+                </span>
               </div>
             ))}
             <div className="mt-2 border-t border-dashed border-[#94A3B8] pt-2">

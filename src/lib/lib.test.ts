@@ -6,7 +6,7 @@ import { cardFilename, uniqueName } from './export'
 import { sampleState } from './sample'
 import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitize, toBackup } from './storage'
 import { buildView, nameConflicts, rateSeason } from './season'
-import { COLS, countTally, isBent } from './tally'
+import { LAYOUTS, countTally, detectLayout, isBent } from './tally'
 import type { SetTable, Stroke } from './tally'
 import { parseSheets, toBase64 } from './sheetStore'
 import { emptyStats } from './types'
@@ -50,6 +50,67 @@ describe('計分', () => {
     expect(overallScore(make({ foul: 20 }), DEFAULT_SETTINGS)).toBe(75)
     const zero = { serve: 0, attack: 0, receive: 0, defense: 0, block: 0, set: 0 }
     expect(overallScore(make({}), { ...DEFAULT_SETTINGS, weight: zero })).toBe(75)
+  })
+})
+
+describe('接發與防守到位率', () => {
+  const S = DEFAULT_SETTINGS
+  const people = (...stats: Partial<Stats>[]) =>
+    stats.map((s, i) => ({ ...make(s), number: String(i + 1), id: `p${i}`, starter: true, notes: {} }))
+  const day = (date: string, ...stats: Partial<Stats>[]): Game => ({
+    id: date, match: { team: 'A', opponent: 'B', date, sets: 1 }, players: people(...stats),
+  })
+  const season = (...games: Game[]) =>
+    rateSeason({ games, currentId: games[0].id, settings: S, season: { notes: {}, starters: null } })
+
+  it('依比率計分，隊友有記到位時全隊都用新公式', () => {
+    const { rated } = rateTeam(people({ receiveGood: 27, receiveError: 3 }, { receiveError: 3 }, { receiveOff: 4 }), S)
+    expect(rated.map((r) => r.scores.receive)).toEqual([90, 20, 50])
+    expect(rated.map((r) => r.scores.defense)).toEqual([95, 95, 95]) // 防守沒有到位紀錄，沿用舊公式
+  })
+  it('未到位折算可調整', () => {
+    const p = make({ defenseGood: 2, defenseOff: 2 })
+    expect(dimScores(p, S).defense).toBe(75)
+    expect(dimScores(p, { ...S, offCredit: 0 }).defense).toBe(50)
+  })
+  it('有記到位但沒有觸球：不計入綜合評分與全隊平均', () => {
+    const team = rateTeam(people({ receiveGood: 9, receiveError: 1 }, { attackPoint: 5 }), S)
+    const idle = team.rated[1]
+    expect(idle.noTouch).toEqual(['receive'])
+    expect(idle.overall).toBe(75) // (70 + 85 + 95 + 65 + 60) / 5
+    expect(team.average.receive).toBe(90)
+    expect(Object.values(draftNotes(idle)).join()).not.toContain('接發')
+  })
+  it('所有項目都不列入時仍有分數與評語', () => {
+    const [libero, mate] = people({ foul: 1 }, { receiveGood: 1, defenseGood: 1 })
+    const { rated } = rateTeam([{ ...libero, position: '自由' }, mate], { ...S, excludeUnset: true })
+    expect(rated[0].overall).toBeGreaterThan(0)
+    expect(draftNotes(rated[0]).strength).toContain('尚無紀錄')
+  })
+  it('所有比賽：新場次合併比率，與舊場次依場數平均，沒觸球的場次不算', () => {
+    const team = season(
+      day('2026-01-01', { receiveError: 2 }), // 舊公式 79
+      day('2026-01-02', { receiveGood: 9, receiveError: 1 }),
+      day('2026-01-03', { receiveGood: 1, receiveError: 1 }), // 合併 10 / 12 = 83.3
+      day('2026-01-04', { attackPoint: 1 }, { receiveGood: 1 }),
+    )
+    expect(team.rated[0].scores.receive).toBe(82) // (83 × 2 + 79) / 3 = 81.67
+    expect(team.rated[0].noTouch).toEqual([])
+  })
+  it('所有比賽都沒有觸球時標示無紀錄', () => {
+    const team = season(day('2026-01-01', { attackPoint: 1 }, { receiveGood: 4 }))
+    expect(team.rated[0].noTouch).toEqual(['receive'])
+    expect(team.average.receive).toBe(100)
+  })
+  it('舊資料與舊 CSV 沒有到位欄仍可讀，分數不變', () => {
+    const old = { number: '1', name: 'A', position: '大砲', stats: { receiveError: 1, receiveOff: 2 } }
+    const { players, settings } = sanitize({ players: [old], settings: {} })
+    expect(settings.offCredit).toBe(50)
+    expect(rateTeam(players, settings).rated[0].scores.receive).toBe(81)
+    const csv = '背號,姓名,位置,發球顆數,發球得分,發球失分,攻擊得分,攻擊失分,接發失分,接發未到位,防守失分,防守未到位,攔網得分,攔網失分,舉球到位,舉球沒到位,犯規失分\n1,A,大砲,0,0,0,0,0,1,2,0,0,0,0,0,0,0'
+    const r = parseCsv(csv)
+    expect(r.errors).toEqual([])
+    expect(r.players[0].stats).toMatchObject({ receiveError: 1, receiveGood: 0 })
   })
 })
 
@@ -219,7 +280,8 @@ describe('所有比賽', () => {
 })
 
 describe('手寫記分表', () => {
-  const table: SetTable = { set: 1, page: 1, titleY: 515.2, scale: 1 }
+  const COLS = LAYOUTS.v2.cols
+  const table: SetTable = { set: 1, page: 1, titleY: 515.2, scale: 1, layout: LAYOUTS.v2 }
   // 第 row 列、第 col 欄（0 為背號）中央附近寫 n 劃
   const marks = (row: number, col: number, n: number, k = 1): Stroke[] =>
     Array.from({ length: n }, (_, i) => {
@@ -237,6 +299,27 @@ describe('手寫記分表', () => {
     expect(rows[0].counts).toEqual([5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
     expect(rows[1].counts[5]).toBe(7)
     expect(rows.flatMap((r) => r.suspect)).not.toContain(true)
+  })
+  it('新版每一欄對應到正確的數據', () => {
+    const { cols, fields } = LAYOUTS.v3
+    expect(cols).toHaveLength(fields.length + 2)
+    expect(LAYOUTS.v2.cols).toHaveLength(LAYOUTS.v2.fields.length + 2)
+    const strokes = fields.flatMap((_, i): Stroke[] =>
+      Array.from({ length: i + 1 }, () => [[cols[i + 1] + 8, 478], [cols[i + 1] + 18, 478]]),
+    )
+    const [row] = countTally(strokes, { ...table, layout: LAYOUTS.v3 })
+    expect(row.counts).toEqual(fields.map((_, i) => i + 1))
+    expect(fields.slice(5, 11)).toEqual([
+      'receiveError', 'receiveOff', 'receiveGood', 'defenseError', 'defenseOff', 'defenseGood',
+    ])
+  })
+  it('依表頭分辨 v2 與新版', () => {
+    const v2 = '接發 防守 失分 未到位 失分 未到位 到位 沒到位'
+    const v3 = '接發 失分 未到位 到位 防守 失分 未 到位 到位 舉球 到位 沒到位'
+    expect(detectLayout(v2 + v2)).toBe(LAYOUTS.v2)
+    expect(detectLayout(v3)).toBe(LAYOUTS.v3)
+    expect(detectLayout(v3 + v3)).toBe(LAYOUTS.v3)
+    expect(detectLayout('')).toBe(LAYOUTS.v2)
   })
   it('整頁縮放後仍能對齊', () => {
     const k = 0.7

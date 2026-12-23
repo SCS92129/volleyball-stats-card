@@ -170,7 +170,7 @@ function GameScores({ rated }: { rated: Rated }) {
                 <td className="px-3 font-bold">{h.overall}</td>
                 {DIMENSIONS.map((d) => (
                   <td key={d.key} className="px-3">
-                    {h.scores[d.key]}
+                    {h.noTouch.includes(d.key) ? '－' : h.scores[d.key]}
                   </td>
                 ))}
               </tr>
@@ -180,7 +180,7 @@ function GameScores({ rated }: { rated: Rated }) {
               <td className="px-3">{rated.overall}</td>
               {DIMENSIONS.map((d) => (
                 <td key={d.key} className="px-3">
-                  {rated.scores[d.key]}
+                  {rated.noTouch.includes(d.key) ? '－' : rated.scores[d.key]}
                 </td>
               ))}
             </tr>
@@ -188,7 +188,7 @@ function GameScores({ rated }: { rated: Rated }) {
         </table>
       </div>
       <p className="border-t border-slate-200 px-4 py-3 text-sm text-slate-600 sm:px-5">
-        各項為出賽場次的平均；舉球以全部場次的到位率計算。綜合評分再由這六項算出。
+        各項為出賽場次的平均；舉球以及有記到位的接發、防守，以全部場次合計的比率計算。「－」代表沒有觸球紀錄。綜合評分再由這六項算出。
       </p>
     </section>
   )

@@ -2,6 +2,8 @@ import { POSITIONS, STAT_FIELDS, emptyStats } from './types'
 import type { PlayerData, Position } from './types'
 
 const HEADERS = ['背號', '姓名', '位置', ...STAT_FIELDS.map((f) => f.label)]
+/** 加入「到位」欄之前匯出的 CSV 仍可匯入，缺少的欄位視為 0 */
+const OPTIONAL = ['接發到位', '防守到位']
 const BOM = '\uFEFF'
 
 const cell = (v: string | number) => {
@@ -23,9 +25,9 @@ export function templateCsv(): string {
   })
   // 同一位球員兩列，示範「一局一列」會自動加總
   return toCsv([
-    row('1', '範例甲', '舉球', [5, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 6, 1, 0]),
-    row('1', '範例甲', '舉球', [4, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 6, 1, 1]),
-    row('5', '範例乙', '大砲', [6, 1, 1, 5, 2, 1, 1, 0, 2, 1, 1, 0, 0, 0]),
+    row('1', '範例甲', '舉球', [5, 1, 0, 1, 0, 0, 1, 3, 0, 1, 2, 0, 0, 6, 1, 0]),
+    row('1', '範例甲', '舉球', [4, 0, 1, 0, 1, 0, 0, 2, 1, 0, 3, 1, 0, 6, 1, 1]),
+    row('5', '範例乙', '大砲', [6, 1, 1, 5, 2, 1, 1, 8, 0, 2, 5, 1, 1, 0, 0, 0]),
   ])
 }
 
@@ -89,7 +91,7 @@ export function parseCsv(text: string): CsvResult {
     return result()
   }
   const headers = head.map((h) => h.replace(/\s/g, ''))
-  const missing = HEADERS.filter((h) => !headers.includes(h))
+  const missing = HEADERS.filter((h) => !headers.includes(h) && !OPTIONAL.includes(h))
   if (missing.length) {
     errors.push(`缺少欄位：${missing.join('、')}。請使用標準範本的標題列。`)
     return result()
