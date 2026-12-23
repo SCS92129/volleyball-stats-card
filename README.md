@@ -1,6 +1,6 @@
 # 動機女排｜球員個人能力分析系統
 
-純前端工具（React + TypeScript + Tailwind CSS）。資料只存在使用者自己的瀏覽器 LocalStorage，不會上傳；換裝置或清除瀏覽資料前，請先用「匯出目前數據」備份 CSV（評語、賽事資訊與評分設定不包含在 CSV 內）。
+純前端工具（React + TypeScript + Tailwind CSS）。資料只存在使用者自己的瀏覽器 LocalStorage，不會上傳；換裝置或清除瀏覽資料前，請先到「比賽紀錄」下載完整備份（JSON，含所有比賽的數據與評語；還原時不變動評分設定）。CSV 只包含單場的球員數據。
 
 ## 開發
 

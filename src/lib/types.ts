@@ -67,6 +67,20 @@ export interface Settings {
   liberoExclude: boolean
 }
 
+export interface Game {
+  id: string
+  match: Match
+  players: Player[]
+}
+
+/** 實際儲存的內容；評分設定由所有比賽共用 */
+export interface Store {
+  games: Game[]
+  currentId: string
+  settings: Settings
+}
+
+/** 目前開啟的那一場，各頁籤只需要看到這個 */
 export interface AppState {
   match: Match
   players: Player[]

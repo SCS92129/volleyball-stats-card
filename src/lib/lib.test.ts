@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, dimScores, overallScore, rateTeam } from './scoring'
 import { decodeCsv, parseCsv, templateCsv, toCsv } from './csv'
 import { draftNotes } from './insights'
 import { cardFilename, uniqueName } from './export'
 import { sampleState } from './sample'
-import { sanitize } from './storage'
+import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitize, toBackup } from './storage'
 import { emptyStats } from './types'
 import type { PlayerData, Stats } from './types'
 
@@ -88,5 +88,65 @@ describe('其他', () => {
   it('損毀的儲存資料會回到可用狀態', () => {
     expect(sanitize(null).players).toHaveLength(6)
     expect(sanitize({ players: [{ stats: { foul: 'x' } }] }).players[0].stats.foul).toBe(0)
+  })
+})
+
+describe('比賽紀錄', () => {
+  const mem = new Map<string, string>()
+  beforeEach(() => {
+    mem.clear()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, v),
+    })
+  })
+  it('舊版單場資料會轉成第一場，且原資料保留', () => {
+    const old = sampleState()
+    old.match.opponent = '舊對手'
+    old.players[0].notes = { strength: '舊評語' }
+    old.settings.base.serve = 80
+    const text = JSON.stringify(old)
+    mem.set('volleyball-stats-card:v1', text)
+    const store = loadStore()
+    expect(store.games).toHaveLength(1)
+    expect(store.games[0]).toMatchObject({ match: old.match, players: old.players })
+    expect(store.settings).toEqual(old.settings)
+    expect(mem.get('volleyball-stats-card:v1')).toBe(text)
+  })
+  it('損毀的紀錄會另外留存', () => {
+    mem.set(KEY, '{壞掉')
+    expect(loadStore().games).toHaveLength(1)
+    expect(mem.get(`${KEY}:damaged`)).toBe('{壞掉')
+  })
+  it('新比賽沿用名單、數據歸零，不影響原比賽', () => {
+    const game = loadStore().games[0]
+    const before = structuredClone(game)
+    const next = nextGame(game)
+    expect(next.id).not.toBe(game.id)
+    expect(next.players.map((p) => p.name)).toEqual(game.players.map((p) => p.name))
+    expect(next.players.every((p) => Object.values(p.stats).every((n) => n === 0))).toBe(true)
+    expect(game).toEqual(before)
+  })
+  it('備份可完整還原，重複還原不會產生重複比賽', () => {
+    const store = loadStore()
+    store.games[0].players[0].notes = { strength: '評語' }
+    const backup = parseBackup(toBackup(store))!
+    expect(backup).toEqual(store)
+    const other = loadStore()
+    const merged = mergeBackup(other, backup)
+    expect(merged.games).toHaveLength(2)
+    expect(mergeBackup(merged, backup)).toEqual(merged)
+    expect(parseBackup('{"games":[]}')).toBeNull()
+  })
+  it('刪除目前比賽會切到其他場；刪到最後仍有一場空白', () => {
+    const store = loadStore()
+    const next = nextGame(store.games[0])
+    const two = { ...store, games: [...store.games, next], currentId: next.id }
+    const one = removeGame(two, next.id)
+    expect(one.currentId).toBe(store.games[0].id)
+    const blank = removeGame(one, one.currentId)
+    expect(blank.games).toHaveLength(1)
+    expect(blank.currentId).toBe(blank.games[0].id)
+    expect(blank.games[0].players[0].stats.serveCount).toBe(0)
   })
 })

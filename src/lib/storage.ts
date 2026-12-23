@@ -1,9 +1,11 @@
 import { DIMENSIONS, POSITIONS, STAT_FIELDS, emptyStats } from './types'
-import type { AppState, DimScores, Player, PlayerData } from './types'
+import type { AppState, DimScores, Game, Player, PlayerData, Store } from './types'
 import { DEFAULT_SETTINGS } from './scoring'
 import { sampleState } from './sample'
 
-const KEY = 'volleyball-stats-card:v1'
+/** v1 只存一場比賽；v2 起存多場。舊資料讀入後原封不動留著 */
+const KEY_V1 = 'volleyball-stats-card:v1'
+export const KEY = 'volleyball-stats-card:v2'
 export const MAX_STARTERS = 6
 
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback)
@@ -65,20 +67,101 @@ export function sanitize(raw: any): AppState {
   }
 }
 
-export function loadState(): AppState {
-  try {
-    const saved = localStorage.getItem(KEY)
-    return saved ? sanitize(JSON.parse(saved)) : sampleState()
-  } catch {
-    return sampleState()
+export const today = () => new Date().toLocaleDateString('sv-SE')
+
+export const newGame = (data: Omit<Game, 'id'>): Game => ({ id: newId().replace('p-', 'g-'), ...data })
+
+/** 開新比賽時沿用名單與先發，次數歸零、評語清空 */
+export const nextGame = ({ match, players }: Game): Game =>
+  newGame({
+    match: { ...match, opponent: '', date: today() },
+    players: players.map((p) => ({ ...p, stats: emptyStats(), notes: {} })),
+  })
+
+const storeFrom = ({ match, players, settings }: AppState): Store => {
+  const game = newGame({ match, players })
+  return { games: [game], currentId: game.id, settings }
+}
+
+/** 不是有效的多場資料時回傳 null */
+export function sanitizeStore(raw: any): Store | null {
+  if (!raw || !Array.isArray(raw.games)) return null
+  const ids = new Set<string>()
+  const games: Game[] = []
+  for (const g of raw.games) {
+    if (!Array.isArray(g?.players)) continue
+    const { match, players } = sanitize(g)
+    const id = str(g.id)
+    const game = newGame({ match, players })
+    if (id && !ids.has(id)) game.id = id
+    ids.add(game.id)
+    games.push(game)
+  }
+  if (!games.length) return null
+  return {
+    games,
+    currentId: ids.has(raw.currentId) ? raw.currentId : games[0].id,
+    settings: sanitize({ players: [], settings: raw.settings }).settings,
   }
 }
 
-export function saveState(state: AppState): boolean {
+export function loadStore(): Store {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state))
+    const saved = localStorage.getItem(KEY)
+    if (saved) {
+      try {
+        const store = sanitizeStore(JSON.parse(saved))
+        if (store) return store
+      } catch {
+        // 往下保留損毀的原始內容
+      }
+      localStorage.setItem(`${KEY}:damaged`, saved)
+    }
+    const old = localStorage.getItem(KEY_V1)
+    return storeFrom(old ? sanitize(JSON.parse(old)) : sampleState())
+  } catch {
+    return storeFrom(sampleState())
+  }
+}
+
+export function saveStore(store: Store): boolean {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(store))
     return true
   } catch {
     return false
   }
+}
+
+export function removeGame(store: Store, id: string): Store {
+  const index = store.games.findIndex((g) => g.id === id)
+  if (index < 0) return store
+  const rest = store.games.filter((g) => g.id !== id)
+  // 至少保留一場可供輸入
+  const games = rest.length ? rest : [nextGame(store.games[index])]
+  const currentId = store.currentId === id ? games[games.length - 1].id : store.currentId
+  return { ...store, games, currentId }
+}
+
+const BACKUP_APP = 'volleyball-stats-card'
+export const toBackup = (store: Store) => JSON.stringify({ app: BACKUP_APP, version: 2, ...store }, null, 2)
+
+export function parseBackup(text: string): Store | null {
+  try {
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ''))
+    return raw?.app === BACKUP_APP ? sanitizeStore(raw) : null
+  } catch {
+    return null
+  }
+}
+
+/** 同一場以備份為準，其餘比賽保留；評分設定不變動 */
+export function mergeBackup(store: Store, backup: Store): Store {
+  const incoming = new Map(backup.games.map((g) => [g.id, g]))
+  const games = store.games.map((g) => {
+    const replacement = incoming.get(g.id)
+    incoming.delete(g.id)
+    return replacement ?? g
+  })
+  return { ...store, games: [...games, ...incoming.values()] }
 }

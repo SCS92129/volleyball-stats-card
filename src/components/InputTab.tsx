@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { POSITIONS, STAT_FIELDS } from '../lib/types'
-import type { AppState, Match, Player, Position } from '../lib/types'
+import type { AppState, Match, Player, PlayerData, Position } from '../lib/types'
 import { decodeCsv, parseCsv, playerKey, templateCsv, toCsv } from '../lib/csv'
 import type { CsvResult } from '../lib/csv'
 import { MAX_STARTERS, newPlayer } from '../lib/storage'
@@ -10,6 +10,8 @@ import { download, safeName } from '../lib/export'
 interface Props {
   state: AppState
   setState: (f: (s: AppState) => AppState) => void
+  onNewGame: () => void
+  onImportNew: (players: PlayerData[], sets: number) => void
 }
 
 const GROUPS = [...new Set(STAT_FIELDS.map((f) => f.group))].map((group) => ({
@@ -20,7 +22,7 @@ const tint = (group: string) => (group === '舉球' ? 'bg-sky-50' : group === '�
 const firstOfGroup = (i: number) => i === 0 || STAT_FIELDS[i].group !== STAT_FIELDS[i - 1].group
 const digits = (s: string) => s.normalize('NFKC').replace(/\D/g, '')
 
-export default function InputTab({ state, setState }: Props) {
+export default function InputTab({ state, setState, onNewGame, onImportNew }: Props) {
   const { match, players } = state
   const fileRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<{ name: string; result: CsvResult; sets: number } | null>(null)
@@ -71,7 +73,15 @@ export default function InputTab({ state, setState }: Props) {
   return (
     <div className="space-y-5">
       <section className="panel p-4 sm:p-5">
-        <h2 className="mb-3 text-lg font-bold">賽事資訊</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold">賽事資訊</h2>
+            <p className="text-sm text-slate-600">修改會自動保存在這場比賽，過去的比賽請到「比賽紀錄」查看。</p>
+          </div>
+          <button className="btn btn-primary" onClick={onNewGame}>
+            開始新比賽
+          </button>
+        </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <label className="text-sm text-slate-600">
             隊名
@@ -185,7 +195,13 @@ export default function InputTab({ state, setState }: Props) {
                       }
                     />
                   </label>
-                  <button className="btn btn-primary" onClick={() => applyImport('replace')}>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => onImportNew(pending.result.players, pending.sets)}
+                  >
+                    存成新比賽
+                  </button>
+                  <button className="btn" onClick={() => applyImport('replace')}>
                     取代目前名單（共 {pending.sets} 局）
                   </button>
                   <button className="btn" onClick={() => applyImport('add')}>
@@ -329,7 +345,7 @@ export default function InputTab({ state, setState }: Props) {
           <button
             className="btn sm:ml-auto"
             onClick={() => {
-              if (window.confirm('載入範例會取代目前的賽事與球員數據，確定嗎？'))
+              if (window.confirm('載入範例會取代目前這場比賽的賽事資訊與球員數據，確定嗎？'))
                 setState((s) => ({ ...sampleState(), settings: s.settings }))
             }}
           >
@@ -339,7 +355,7 @@ export default function InputTab({ state, setState }: Props) {
             className="btn btn-danger"
             disabled={!players.length}
             onClick={() => {
-              if (window.confirm('確定清空所有球員數據？')) setState((s) => ({ ...s, players: [] }))
+              if (window.confirm('確定清空目前這場比賽的所有球員數據？')) setState((s) => ({ ...s, players: [] }))
             }}
           >
             清空球員

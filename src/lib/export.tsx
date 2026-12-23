@@ -29,8 +29,8 @@ export async function renderPng(element: ReactElement, width: number, height: nu
   }
 }
 
-export function download(data: Blob | string, filename: string) {
-  const blob = typeof data === 'string' ? new Blob([data], { type: 'text/csv;charset=utf-8' }) : data
+export function download(data: Blob | string, filename: string, type = 'text/csv;charset=utf-8') {
+  const blob = typeof data === 'string' ? new Blob([data], { type }) : data
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
