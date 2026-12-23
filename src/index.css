@@ -1,0 +1,23 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-slate-100 font-sans text-slate-900 antialiased; }
+  button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50; }
+  .btn-primary { @apply border-blue-600 bg-blue-600 text-white hover:bg-blue-700; }
+  .btn-danger { @apply text-red-700 hover:bg-red-50; }
+  .panel { @apply rounded-xl border border-slate-200 bg-white; }
+  .field { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900; }
+  .editable { outline: 1px dashed #cbd5e1; outline-offset: 2px; border-radius: 3px; cursor: text; }
+  .editable:hover { outline-color: #2563eb; background: #f8fafc; }
+  .editable:focus { outline: 2px solid #2563eb; background: #fff; }
+}

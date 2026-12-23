@@ -1,0 +1,116 @@
+import { DIMENSIONS } from '../lib/types'
+import type { AppState, Dim, Settings } from '../lib/types'
+import { DEFAULT_SETTINGS } from '../lib/scoring'
+import type { TeamRating } from '../lib/scoring'
+
+const FORMULA: Record<Dim, string> = {
+  serve: '＋ 得分 × 6 － 失分 × 8 ＋ 顆數 × 0.5（最多加 10）',
+  attack: '＋ 得分 × 4 － 失分 × 6',
+  receive: '－ 失分 × 8 － 未到位 × 3',
+  defense: '－ 失分 × 8 － 未到位 × 3',
+  block: '＋ 得分 × 8 － 失分 × 6',
+  set: '（僅用於未舉球者；有舉球者為 到位 ÷ 總次數 × 100）',
+}
+
+interface Props {
+  settings: Settings
+  team: TeamRating
+  setState: (f: (s: AppState) => AppState) => void
+}
+
+export default function SettingsTab({ settings, team, setState }: Props) {
+  const patch = (f: (s: Settings) => Settings) => setState((s) => ({ ...s, settings: f(s.settings) }))
+  const slider = (kind: 'base' | 'weight', dim: Dim, label: string, min: number, max: number, step: number) => (
+    <label className="flex items-center gap-3 text-sm">
+      <span className="w-12 shrink-0 text-slate-600">{label}</span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={settings[kind][dim]}
+        className="min-w-0 flex-1 accent-blue-600"
+        onChange={(e) => {
+          const value = Number(e.target.value)
+          patch((s) => ({ ...s, [kind]: { ...s[kind], [dim]: value } }))
+        }}
+      />
+      <output className="w-10 text-right font-bold tabular-nums">
+        {kind === 'weight' ? settings.weight[dim].toFixed(1) : settings.base[dim]}
+      </output>
+    </label>
+  )
+  const toggle = (key: 'liberoExclude' | 'excludeUnset', title: string, hint: string) => (
+    <label className="flex items-start gap-3">
+      <input
+        type="checkbox"
+        className="mt-1 size-4 accent-blue-600"
+        checked={settings[key]}
+        onChange={(e) => {
+          const { checked } = e.target
+          patch((s) => ({ ...s, [key]: checked }))
+        }}
+      />
+      <span>
+        <span className="block font-medium">{title}</span>
+        <span className="block text-sm text-slate-600">{hint}</span>
+      </span>
+    </label>
+  )
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div className="space-y-5">
+        <section className="panel">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+            <div>
+              <h2 className="text-lg font-bold">六維權重與基準分</h2>
+              <p className="text-sm text-slate-600">權重只影響綜合評分；基準分會改變該項能力分數。</p>
+            </div>
+            <button className="btn" onClick={() => patch(() => structuredClone(DEFAULT_SETTINGS))}>
+              恢復預設值
+            </button>
+          </div>
+          {DIMENSIONS.map((d) => (
+            <fieldset key={d.key} className="border-t border-slate-200 px-4 py-4 sm:px-5">
+              <legend className="sr-only">{d.label}</legend>
+              <p className="mb-2">
+                <span className="mr-3 font-bold">{d.label}</span>
+                <span className="text-sm text-slate-600">
+                  {settings.base[d.key]} {FORMULA[d.key]}
+                </span>
+              </p>
+              <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+                {slider('weight', d.key, '權重', 0, 3, 0.1)}
+                {slider('base', d.key, '基準分', 20, 100, 1)}
+              </div>
+            </fieldset>
+          ))}
+        </section>
+        <section className="panel space-y-4 p-4 sm:p-5">
+          <h2 className="text-lg font-bold">綜合評分規則</h2>
+          {toggle('liberoExclude', '自由球員不計入發球與攔網', '雷達圖仍會顯示這兩項，卡片下方會加註說明。')}
+          {toggle(
+            'excludeUnset',
+            '未舉球者不計入舉球',
+            `關閉時，沒有舉球紀錄的球員以基準分 ${settings.base.set} 計入綜合評分。`,
+          )}
+          <p className="text-sm text-slate-600">各項分數限制在 20–100；犯規失分不列入任何分數。</p>
+        </section>
+      </div>
+      <aside className="panel h-fit p-4 sm:p-5 lg:sticky lg:top-24">
+        <h2 className="mb-2 font-bold">綜合評分即時預覽</h2>
+        {[...team.rated]
+          .sort((a, b) => b.overall - a.overall)
+          .map((r) => (
+            <div key={r.player.id} className="flex justify-between border-t border-slate-200 py-2 text-sm">
+              <span>
+                #{r.player.number || '－'} {r.player.name || '未命名'}
+              </span>
+              <span className="font-bold tabular-nums">{r.overall}</span>
+            </div>
+          ))}
+      </aside>
+    </div>
+  )
+}
