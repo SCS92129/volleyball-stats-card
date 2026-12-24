@@ -24,13 +24,15 @@ interface Props {
   name: string
   /** 沒有觸球紀錄的項目：不顯示分數與差距 */
   noTouch?: Dim[]
+  /** 沒有紀錄、分數只是起始分的項目：不和全隊平均比較 */
+  blank?: Dim[]
   /** 資料少的項目，名稱後加 * */
   few?: Dim[]
   /** 精簡版：放大字級、不顯示差距與刻度文字 */
   compact?: boolean
 }
 
-export default function RadarChart({ scores, average, name, compact, noTouch = [], few = [] }: Props) {
+export default function RadarChart({ scores, average, name, compact, noTouch = [], blank = [], few = [] }: Props) {
   const summary = DIMENSIONS.map((d) => `${d.label} ${noTouch.includes(d.key) ? '無紀錄' : scores[d.key]}（平均 ${average[d.key]}${few.includes(d.key) ? '，資料少' : ''}）`).join('、')
   return (
     <svg
@@ -98,7 +100,7 @@ export default function RadarChart({ scores, average, name, compact, noTouch = [
               <tspan x={x} y={y + 23} fontSize={empty ? 16 : compact ? 23 : 20} fontWeight={empty ? 600 : 700} fill={empty ? '#64748B' : undefined}>
                 {empty ? '無紀錄' : scores[d.key]}
               </tspan>
-              {!compact && !empty && (
+              {!compact && !empty && !blank.includes(d.key) && (
                 <tspan dx={4} fontSize={14} fontWeight={600} fill={diffColor(diff)}>
                   ({formatDiff(diff)})
                 </tspan>

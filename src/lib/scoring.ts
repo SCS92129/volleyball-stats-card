@@ -57,6 +57,17 @@ export const attackShort = (s: Stats) => s.attackCount < s.attackPoint + s.attac
 export const noTouchDims = (p: PlayerData, tracked: Tracked): Dim[] =>
   RATE_DIMS.filter((d) => tracked[d] && !touches(p, d))
 
+/** 沒有任何紀錄、分數只是起始分的項目；接發與防守另由 noTouch 判斷 */
+export const blankDims = ({ stats: s }: PlayerData): Dim[] => {
+  const n: Partial<Record<Dim, number>> = {
+    serve: s.serveCount + s.servePoint + s.serveError,
+    attack: s.attackCount + s.attackPoint + s.attackError,
+    block: s.blockPoint + s.blockError,
+    set: s.setGood + s.setBad,
+  }
+  return DIMENSIONS.map((d) => d.key).filter((d) => n[d] === 0)
+}
+
 /** 次數或上場局數太少時分數容易極端，標示僅供參考 */
 export const FEW = 5
 export const FEW_SETS = 2
@@ -184,13 +195,20 @@ export function ratePlayer(p: PlayerData, settings: Settings, tracked: Tracked, 
   }
 }
 
+export const hasData = (r: Rated, d: Dim) => !r.noTouch.includes(d) && !blankDims(r.player).includes(d)
+
 export function summarize(rated: Rated[]): TeamRating {
   const mean = (f: (r: Rated) => number, rows = rated) =>
     rows.length ? Math.round(rows.reduce((n, r) => n + f(r), 0) / rows.length) : 0
   return {
     rated,
     average: Object.fromEntries(
-      DIMENSIONS.map(({ key }) => [key, mean((r) => r.scores[key], rated.filter((r) => !r.noTouch.includes(key)))]),
+      DIMENSIONS.map(({ key }) => {
+        const shown = rated.filter((r) => !r.noTouch.includes(key))
+        // 只平均真的有紀錄的人；全隊都沒有時才用起始分
+        const real = shown.filter((r) => hasData(r, key))
+        return [key, mean((r) => r.scores[key], real.length ? real : shown)]
+      }),
     ) as DimScores,
     overall: mean((r) => r.overall),
   }

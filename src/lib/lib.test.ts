@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SETTINGS, dimScores, overallScore, rateTeam } from './scoring'
+import { DEFAULT_SETTINGS, dimScores, overallScore, rateTeam, summarize } from './scoring'
 import { decodeCsv, parseCsv, templateCsv, toCsv } from './csv'
 import { draftNotes } from './insights'
 import { cardFilename, uniqueName } from './export'
@@ -84,7 +84,7 @@ describe('計分', () => {
     expect([a.few, few.few]).toEqual([[], ['attack']])
     expect(idle.noTouch).toEqual(['attack'])
     expect(idle.excluded).toContain('attack')
-    expect(Object.values(draftNotes(a)).join()).toContain('攻擊 10 次，得 5 失 2')
+    expect(Object.values(draftNotes(a, summarize([a, b, idle]))).join()).toContain('攻擊 10 次，得 5 失 2')
     const [old] = team({ attackPoint: 5, attackError: 2 })
     expect(old.scores.attack).toBe(89) // 65 + (20 - 12) × 3
     expect(old.tracked.attack).toBe(false)
@@ -126,13 +126,13 @@ describe('接發與防守到位率', () => {
     expect(idle.noTouch).toEqual(['receive'])
     expect(idle.overall).toBe(81) // (70 + 85×2 + 95×1.5 + 65) / 5.5 = 81.36
     expect(team.average.receive).toBe(90)
-    expect(Object.values(draftNotes(idle)).join()).not.toContain('接發')
+    expect(Object.values(draftNotes(idle, team)).join()).not.toContain('接發')
   })
   it('所有項目都不列入時仍有分數與評語', () => {
     const [libero, mate] = people({ foul: 1 }, { receiveGood: 1, defenseGood: 1 })
     const { rated } = rateTeam([{ ...libero, position: '自由' }, mate], { ...S, excludeUnset: true })
     expect(rated[0].overall).toBeGreaterThan(0)
-    expect(draftNotes(rated[0]).strength).toContain('尚無紀錄')
+    expect(draftNotes(rated[0], summarize(rated)).strength).toContain('尚無紀錄')
   })
   it('所有比賽：新場次合併比率，與舊場次依場數平均，沒觸球的場次不算', () => {
     const team = season(
@@ -151,7 +151,7 @@ describe('接發與防守到位率', () => {
     expect(few({ receiveError: 1, defenseOff: 2 })).toEqual([])
     const one = rateTeam(people({ receiveGood: 1 }), S).rated[0]
     expect(one.scores.receive).toBe(100)
-    expect(draftNotes(one).strength).toContain('接發（100，資料少）')
+    expect(draftNotes(one, summarize([one])).weakness).toContain('接發的資料還少，先不判讀')
   })
   it('所有比賽合計達 5 次就不再標示；舊場次的失誤不算入次數', () => {
     const a = day('2026-01-01', { receiveGood: 3, defenseGood: 2, setGood: 1 })
@@ -219,8 +219,28 @@ describe('CSV', () => {
 describe('其他', () => {
   it('沒有紀錄的項目不會被判讀為弱點', () => {
     const { players, settings } = sampleState()
-    const attacker = rateTeam(players, settings).rated.find((r) => r.player.number === '5')!
-    expect(Object.values(draftNotes(attacker)).join()).not.toContain('舉球（')
+    const team = rateTeam(players, settings)
+    const attacker = team.rated.find((r) => r.player.number === '5')!
+    expect(Object.values(draftNotes(attacker, team)).join()).not.toContain('舉球（')
+  })
+  it('評語和全隊平均比較，差 5 分以上才列入，資料少與無人可比的不下結論', () => {
+    const people = [
+      { attackCount: 40, attackPoint: 20, attackError: 4, receiveGood: 10, receiveError: 10, setGood: 18, setBad: 2 },
+      { attackCount: 40, attackPoint: 8, attackError: 4, receiveGood: 19, receiveError: 1 },
+      { attackCount: 40, attackPoint: 14, attackError: 4, receiveGood: 15, receiveError: 5, blockPoint: 1 },
+    ].map((x, i) => ({ ...make(x, '輔舉'), id: `${i}`, number: `${i}`, starter: true, notes: {} }))
+    // 攻擊 90、60、75（平均 75）；接發 50、95、75（平均 73）；只有一人舉球 90
+    const team = rateTeam(people, DEFAULT_SETTINGS)
+    expect(team.average).toMatchObject({ attack: 75, receive: 73, set: 90, block: 73 })
+    const [a, b, c] = team.rated.map((r) => draftNotes(r, team))
+    expect(a.strength).toContain('攻擊 90 分，比全隊平均高 15 分')
+    expect(a.strength).toContain('舉球 90 分（舉球到位 18、沒到位 2），隊上沒有其他人的紀錄可比較')
+    expect(a.weakness).toContain('接發 50 分，比全隊平均低 23 分')
+    expect(a.training).toContain('接發')
+    expect(b.weakness).toContain('攻擊 60 分，比全隊平均低 15 分')
+    expect(c.strength).toContain('沒有明顯高於全隊平均的項目')
+    expect(c.weakness).toContain('沒有明顯低於全隊平均的項目')
+    expect(Object.values(b).join()).not.toContain('攔網')
   })
   it('檔名安全且不重複', () => {
     const used = new Set<string>()
@@ -427,7 +447,7 @@ describe('所有比賽', () => {
     expect(parseBackup(toBackup(s))).toEqual(s)
     expect(nextGame(s.games[0]).players[0]).not.toHaveProperty('condition')
     expect(toCsv(s.games[0].players)).not.toMatch(/不舒服|狀態/)
-    expect(Object.values(draftNotes(buildView(s, 'game').rating.rated[0])).join()).not.toMatch(/不舒服|狀態/)
+    expect(Object.values(draftNotes(buildView(s, 'game').rating.rated[0], buildView(s, 'game').rating)).join()).not.toMatch(/不舒服|狀態/)
     expect(cleanCondition({ level: 'x' })).toBeUndefined()
     expect(cleanCondition({ level: 'mild', parts: ['arm', 'zzz'] })).toEqual({ level: 'mild', parts: ['arm'] })
   })

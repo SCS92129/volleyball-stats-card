@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { DIMENSIONS } from '../lib/types'
 import type { Dim, NoteKey, Stats } from '../lib/types'
 import type { Rated, TeamRating } from '../lib/scoring'
-import { hasSet } from '../lib/scoring'
+import { blankDims, hasSet } from '../lib/scoring'
 import type { View } from '../lib/season'
 import { draftNotes } from '../lib/insights'
 import RadarChart, { RadarLegend } from './RadarChart'
@@ -43,7 +43,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
     ...(d === 'defense' && tracked.defense ? [`到位 ${s.defenseGood}`] : []),
     ...RAW[d](s),
   ]
-  const notes = { ...draftNotes(rated), ...player.notes }
+  const notes = { ...draftNotes(rated, team), ...player.notes }
   const name = player.name || '未命名'
   // 所有比賽時以這位球員實際出賽的場次為準
   const basis = history
@@ -97,7 +97,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
         <section className="flex w-[540px] shrink-0 flex-col rounded-xl border border-[#E2E8F0] bg-white px-4 py-3">
           <h3 className="text-[17px] font-bold">六維能力雷達圖</h3>
           <div className="min-h-0 flex-1 py-1">
-            <RadarChart scores={scores} average={team.average} name={name} noTouch={noTouch} few={few} />
+            <RadarChart scores={scores} average={team.average} name={name} noTouch={noTouch} blank={blankDims(player)} few={few} />
           </div>
           <RadarLegend name={`#${player.number || '－'} ${name}`} few={few.length > 0} />
         </section>

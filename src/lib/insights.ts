@@ -1,19 +1,10 @@
 import { DIMENSIONS } from './types'
 import type { Dim, Notes, Stats } from './types'
-import type { Rated } from './scoring'
+import { hasData } from './scoring'
+import type { Rated, TeamRating } from './scoring'
+import { CLOSE } from './season'
 
 const LABEL = Object.fromEntries(DIMENSIONS.map((d) => [d.key, d.label])) as Record<Dim, string>
-
-/** 該項是否真的有場上紀錄；沒有紀錄的基準分不應被判讀為優勢或弱點 */
-const RECORDED: Record<Dim, (s: Stats) => boolean> = {
-  serve: (s) => s.serveCount + s.servePoint + s.serveError > 0,
-  attack: (s) => s.attackCount + s.attackPoint + s.attackError > 0,
-  // 只記失誤的場次，0 次代表零失誤；有記到位卻沒有觸球的情況由 noTouch 排除
-  receive: () => true,
-  defense: () => true,
-  block: (s) => s.blockPoint + s.blockError > 0,
-  set: (s) => s.setGood + s.setBad > 0,
-}
 
 const FACT: Record<Dim, (s: Stats) => string> = {
   serve: (s) => `發球 ${s.serveCount} 顆，得 ${s.servePoint} 失 ${s.serveError}`,
@@ -39,25 +30,45 @@ const TRAINING: Record<Dim, string> = {
   set: '加強移動到球下的腳步與出手穩定度，練習接發不到位時的調整舉球',
 }
 
-export function draftNotes({ player, scores, excluded, few }: Rated): Notes {
+/** 依與全隊平均的差距產生初稿：高出 CLOSE 分以上為優勢，低 CLOSE 分以上為加強重點 */
+export function draftNotes(rated: Rated, team: TeamRating): Notes {
+  const { player, scores, excluded, few } = rated
   const s = player.stats
-  const ranked = DIMENSIONS.map((d) => d.key)
-    .filter((d) => RECORDED[d](s) && !excluded.includes(d))
-    .sort((a, b) => scores[b] - scores[a])
-  if (!ranked.length || Object.values(s).every((n) => n === 0)) {
+  const known = DIMENSIONS.map((d) => d.key).filter((d) => hasData(rated, d) && !excluded.includes(d))
+  if (!known.length || Object.values(s).every((n) => n === 0)) {
     return {
       strength: '本場尚無紀錄，待累積數據後判讀。',
       weakness: '本場尚無紀錄，待累積數據後判讀。',
       training: '維持基本動作訓練，並安排上場機會以累積數據。',
     }
   }
-  const top = ranked.slice(0, Math.min(2, Math.ceil(ranked.length / 2)))
-  const low = ranked.slice(top.length).slice(-2).reverse()
-  const names = (ds: Dim[]) => ds.map((d) => `${LABEL[d]}（${scores[d]}${few.includes(d) ? '，資料少' : ''}）`).join('與')
-  const facts = (ds: Dim[]) => ds.map((d) => FACT[d](s)).join('；')
+  const names = (ds: Dim[]) => ds.map((d) => LABEL[d]).join('、')
+  const thin = known.filter((d) => few.includes(d))
+  const solid = known.filter((d) => !few.includes(d))
+  const hasPeer = (d: Dim) => team.rated.some((r) => r.player.id !== player.id && hasData(r, d))
+  const alone = solid.filter((d) => !hasPeer(d))
+  const gap = (d: Dim) => scores[d] - team.average[d]
+  const compared = solid.filter(hasPeer).sort((a, b) => gap(b) - gap(a))
+  const high = compared.filter((d) => gap(d) >= CLOSE).slice(0, 2)
+  const low = compared.filter((d) => gap(d) <= -CLOSE).reverse().slice(0, 2)
+  const list = (ds: Dim[]) =>
+    ds.map((d) => `${LABEL[d]} ${scores[d]} 分，比全隊平均${gap(d) > 0 ? '高' : '低'} ${Math.abs(gap(d))} 分（${FACT[d](s)}）`).join('；')
+
+  const strength = high.length
+    ? `${list(high)}，是隊上相對突出的項目。`
+    : compared.length
+      ? '沒有明顯高於全隊平均的項目。'
+      : ''
+  const single = alone.length ? `${alone.map((d) => `${LABEL[d]} ${scores[d]} 分（${FACT[d](s)}）`).join('；')}，隊上沒有其他人的紀錄可比較。` : ''
+  const weakness = low.length ? `${list(low)}，可優先加強。` : compared.length ? '沒有明顯低於全隊平均的項目。' : ''
+  const pending = thin.length ? `${names(thin)}的資料還少，先不判讀。` : ''
   return {
-    strength: `${names(top)}表現最佳：${facts(top)}，是隊上可以倚重的環節。`,
-    weakness: !low.length ? '其他項目的紀錄還不足，待累積數據後判讀。' : `${names(low)}相對較弱：${facts(low)}，優先降低失誤並提升穩定度。`,
-    training: !low.length ? '維持基本動作訓練，並安排上場機會以累積數據。' : `${low.map((d) => TRAINING[d]).join('；')}。`,
+    strength: strength + single || '資料還少，待累積數據後判讀。',
+    weakness: weakness + pending || '沒有可和隊友比較的項目。',
+    training: low.length
+      ? `${low.map((d) => TRAINING[d]).join('；')}。`
+      : compared.length
+        ? '各項和全隊平均相近或更好，維持目前訓練，並依位置需求加強。'
+        : '維持基本動作訓練，並安排上場機會以累積數據。',
   }
 }

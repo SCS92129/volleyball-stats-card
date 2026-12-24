@@ -31,7 +31,7 @@ export default function CardTab({ view, onNotes }: Props) {
     team.rated.find((r) => playerKey(r.player) === selected.key) ??
     team.rated[0]
   const { player } = current
-  const draft = draftNotes(current)
+  const draft = draftNotes(current, team)
 
   // 清空或改回與初稿相同時，恢復為自動產生
   const setNote = (key: NoteKey, text: string) =>
