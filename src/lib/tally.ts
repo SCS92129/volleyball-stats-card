@@ -102,6 +102,33 @@ export function isBent(s: Stroke): boolean {
   return length > 1.35 * Math.hypot(x1 - x0, y1 - y0)
 }
 
+const size = (s: Stroke) => {
+  const { x0, x1, y0, y1 } = bounds(s)
+  return Math.hypot(x1 - x0, y1 - y0)
+}
+
+/** 點到筆畫的最短距離 */
+function distance([px, py]: [number, number], s: Stroke): number {
+  let min = Math.hypot(px - s[0][0], py - s[0][1])
+  for (let i = 1; i < s.length; i++) {
+    const [ax, ay] = s[i - 1]
+    const [dx, dy] = [s[i][0] - ax, s[i][1] - ay]
+    const t = Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)))
+    min = Math.min(min, Math.hypot(px - ax - t * dx, py - ay - t * dy))
+  }
+  return min
+}
+
+/**
+ * 去掉下筆時筆尖先點一下留下的小點：不到 1 點大、又緊貼著另一筆才算。
+ * 單獨的小點可能是寫得很短的一劃，保留並由 countTally 標示待核對。
+ */
+export function dropSpecks(strokes: Stroke[], scale = 1): Stroke[] {
+  const drawn = strokes.filter((s) => s.length)
+  const real = drawn.filter((s) => size(s) >= scale)
+  return drawn.filter((s) => size(s) >= scale || !real.some((r) => distance(s[0], r) < 1.5 * scale))
+}
+
 /** 超出儲存格的比例 */
 const outside = (a: number, b: number, lo: number, hi: number) =>
   b - a < 2 ? 0 : (Math.max(0, lo - a) + Math.max(0, b - hi)) / (b - a)
@@ -114,8 +141,7 @@ export function countTally(strokes: Stroke[], table: SetTable): TallyRow[] {
   const cols = layout.cols.map((x) => x * scale)
   const rows = new Map<number, TallyRow>()
 
-  for (const stroke of strokes) {
-    if (!stroke.length) continue
+  for (const stroke of dropSpecks(strokes, scale)) {
     const { x0, x1, y0, y1 } = bounds(stroke)
     const cx = (x0 + x1) / 2
     const row = Math.floor((top - (y0 + y1) / 2) / height)

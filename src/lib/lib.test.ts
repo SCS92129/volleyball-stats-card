@@ -366,6 +366,19 @@ describe('手寫記分表', () => {
     expect(countTally([zigzag], table)[0].suspect[0]).toBe(true)
     expect(countTally([[[100, 478], [116, 478]]], table)[0].suspect[0]).toBe(true)
   })
+  it('緊貼筆畫的誤觸小點不計，單獨的小點仍計入並標示', () => {
+    const line: Stroke = [[85, 480], [85, 474]]
+    const count = (dot: Stroke, k = 1) => {
+      const strokes = [line, dot].map((s) => s.map(([x, y]): [number, number] => [x * k, y * k]))
+      const [r] = countTally(strokes, { ...table, titleY: 515.2 * k, scale: k })
+      return [r.counts[0], r.suspect[0]]
+    }
+    expect(count([[85.2, 480.1], [85, 480.4]])).toEqual([1, false])
+    expect(count([[85.4, 477], [85.4, 477.2]])).toEqual([1, false]) // 貼在筆畫中段
+    expect(count([[85.2, 480.1], [85, 480.4]], 0.5)).toEqual([1, false])
+    expect(count([[95, 477], [95, 477.3]])).toEqual([2, true])
+    expect(count([[85.5, 477], [88.5, 477]])).toEqual([2, false]) // 正常的短筆畫
+  })
   it('備份含原檔，還原後位元組相同', () => {
     const data = Uint8Array.from({ length: 70000 }, (_, i) => i % 256).buffer
     const store = loadStore()
