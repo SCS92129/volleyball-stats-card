@@ -69,6 +69,8 @@ export interface Settings {
   offCredit: number
   excludeUnset: boolean
   liberoExclude: boolean
+  /** 預設值的版本，用來把舊設定轉換一次 */
+  rev: number
 }
 
 export interface Game {

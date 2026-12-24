@@ -36,20 +36,20 @@ describe('計分', () => {
     })
     expect(dimScores(make({ serveCount: 100 }), DEFAULT_SETTINGS).serve).toBe(80)
   })
-  it('未舉球顯示 60，可由開關排除', () => {
+  it('未舉球顯示 60，預設不計入綜合評分，可由開關改為計入', () => {
     const p = make({})
     expect(dimScores(p, DEFAULT_SETTINGS).set).toBe(60)
-    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(75) // 450 / 6
-    expect(overallScore(p, { ...DEFAULT_SETTINGS, excludeUnset: true })).toBe(78) // 390 / 5
+    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(78) // 390 / 5
+    expect(overallScore(p, { ...DEFAULT_SETTINGS, excludeUnset: false })).toBe(75) // 450 / 6
   })
   it('自由球員不計發球與攔網', () => {
     const p = make({ serveError: 6, blockError: 6 }, '自由')
-    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(79) // (65+95+95+60) / 4 = 78.75
+    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(85) // (65+95+95) / 3
   })
   it('犯規不影響分數；權重全 0 不會出錯', () => {
-    expect(overallScore(make({ foul: 20 }), DEFAULT_SETTINGS)).toBe(75)
+    expect(overallScore(make({ foul: 20 }), DEFAULT_SETTINGS)).toBe(78)
     const zero = { serve: 0, attack: 0, receive: 0, defense: 0, block: 0, set: 0 }
-    expect(overallScore(make({}), { ...DEFAULT_SETTINGS, weight: zero })).toBe(75)
+    expect(overallScore(make({}), { ...DEFAULT_SETTINGS, weight: zero })).toBe(78)
   })
 })
 
@@ -77,7 +77,7 @@ describe('接發與防守到位率', () => {
     const team = rateTeam(people({ receiveGood: 9, receiveError: 1 }, { attackPoint: 5 }), S)
     const idle = team.rated[1]
     expect(idle.noTouch).toEqual(['receive'])
-    expect(idle.overall).toBe(75) // (70 + 85 + 95 + 65 + 60) / 5
+    expect(idle.overall).toBe(79) // (70 + 85 + 95 + 65) / 4 = 78.75
     expect(team.average.receive).toBe(90)
     expect(Object.values(draftNotes(idle)).join()).not.toContain('接發')
   })
@@ -96,6 +96,29 @@ describe('接發與防守到位率', () => {
     )
     expect(team.rated[0].scores.receive).toBe(82) // (83 × 2 + 79) / 3 = 81.67
     expect(team.rated[0].noTouch).toEqual([])
+  })
+  it('接發、防守、舉球 1–4 次標示次數少，不影響分數；沒有到位紀錄的場次不標示', () => {
+    const few = (s: Partial<Stats>) => rateTeam(people(s), S).rated[0].few
+    expect(few({ receiveGood: 1, receiveOff: 2, receiveError: 1, defenseGood: 5, setGood: 4 })).toEqual(['receive', 'set'])
+    expect(few({ receiveGood: 4, receiveError: 1, setGood: 3, setBad: 2 })).toEqual([])
+    expect(few({ receiveError: 1, defenseOff: 2 })).toEqual([])
+    const one = rateTeam(people({ receiveGood: 1 }), S).rated[0]
+    expect(one.scores.receive).toBe(100)
+    expect(draftNotes(one).strength).toContain('接發（100，次數少）')
+  })
+  it('所有比賽合計達 5 次就不再標示；舊場次的失誤不算入次數', () => {
+    const a = day('2026-01-01', { receiveGood: 3, defenseGood: 2, setGood: 1 })
+    const b = day('2026-01-02', { receiveGood: 2, defenseGood: 1, setGood: 1 })
+    const old = day('2026-01-03', { receiveError: 9, defenseError: 9 })
+    const [r] = season(a, b, old).rated
+    expect(r.few).toEqual(['defense', 'set'])
+    expect(r.history!.map((h) => h.few)).toEqual([[], ['receive', 'defense', 'set'], ['receive', 'defense', 'set']])
+  })
+  it('舊設定轉為不計入未舉球者一次，之後保留使用者的選擇', () => {
+    const load = (settings: object) => sanitize({ players: [], settings }).settings
+    const migrated = load({ excludeUnset: false, offCredit: 40 })
+    expect(migrated).toMatchObject({ excludeUnset: true, offCredit: 40 })
+    expect(load({ ...migrated, excludeUnset: false }).excludeUnset).toBe(false)
   })
   it('所有比賽都沒有觸球時標示無紀錄', () => {
     const team = season(day('2026-01-01', { attackPoint: 1 }, { receiveGood: 4 }))

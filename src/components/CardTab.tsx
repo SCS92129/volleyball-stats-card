@@ -2,6 +2,7 @@ import { useState } from 'react'
 import JSZip from 'jszip'
 import { DIMENSIONS } from '../lib/types'
 import type { NoteKey, Notes, Player } from '../lib/types'
+import { FEW } from '../lib/scoring'
 import type { Rated } from '../lib/scoring'
 import { gameLabel } from '../lib/season'
 import type { View } from '../lib/season'
@@ -171,6 +172,7 @@ function GameScores({ rated }: { rated: Rated }) {
                 {DIMENSIONS.map((d) => (
                   <td key={d.key} className="px-3">
                     {h.noTouch.includes(d.key) ? '－' : h.scores[d.key]}
+                    {h.few.includes(d.key) && <span className="text-amber-700">*</span>}
                   </td>
                 ))}
               </tr>
@@ -181,6 +183,7 @@ function GameScores({ rated }: { rated: Rated }) {
               {DIMENSIONS.map((d) => (
                 <td key={d.key} className="px-3">
                   {rated.noTouch.includes(d.key) ? '－' : rated.scores[d.key]}
+                  {rated.few.includes(d.key) && <span className="text-amber-700">*</span>}
                 </td>
               ))}
             </tr>
@@ -188,7 +191,7 @@ function GameScores({ rated }: { rated: Rated }) {
         </table>
       </div>
       <p className="border-t border-slate-200 px-4 py-3 text-sm text-slate-600 sm:px-5">
-        各項為出賽場次的平均；舉球以及有記到位的接發、防守，以全部場次合計的比率計算。「－」代表沒有觸球紀錄。綜合評分再由這六項算出。
+        各項為出賽場次的平均；舉球以及有記到位的接發、防守，以全部場次合計的比率計算。「－」代表沒有觸球紀錄，* 代表不到 {FEW} 次、僅供參考。綜合評分再由這六項算出。
       </p>
     </section>
   )

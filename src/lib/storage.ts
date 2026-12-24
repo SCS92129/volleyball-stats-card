@@ -55,7 +55,12 @@ export function sanitize(raw: any): AppState {
       base: dims(raw.settings?.base, DEFAULT_SETTINGS.base, 100),
       weight: dims(raw.settings?.weight, DEFAULT_SETTINGS.weight, 3),
       offCredit: Math.min(100, int(raw.settings?.offCredit, DEFAULT_SETTINGS.offCredit)),
-      excludeUnset: raw.settings?.excludeUnset ?? DEFAULT_SETTINGS.excludeUnset,
+      // rev 2 起預設不計入未舉球者；更早的設定轉換一次，之後依使用者的選擇
+      excludeUnset:
+        raw.settings?.rev >= 2 && typeof raw.settings.excludeUnset === 'boolean'
+          ? raw.settings.excludeUnset
+          : DEFAULT_SETTINGS.excludeUnset,
+      rev: DEFAULT_SETTINGS.rev,
       liberoExclude: raw.settings?.liberoExclude ?? DEFAULT_SETTINGS.liberoExclude,
     },
     players: raw.players.map((p: any): Player => ({

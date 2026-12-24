@@ -5,8 +5,9 @@ export const DEFAULT_SETTINGS: Settings = {
   base: { serve: 70, attack: 65, receive: 95, defense: 95, block: 65, set: 60 },
   weight: { serve: 1, attack: 1, receive: 1, defense: 1, block: 1, set: 1 },
   offCredit: 50,
-  excludeUnset: false,
+  excludeUnset: true,
   liberoExclude: true,
+  rev: 2,
 }
 
 export const clamp = (n: number) => Math.min(100, Math.max(20, Math.round(n)))
@@ -33,6 +34,15 @@ export const touches = ({ stats: s }: PlayerData, d: PassDim) =>
 
 export const noTouchDims = (p: PlayerData, tracked: Tracked): Dim[] =>
   PASS_DIMS.filter((d) => tracked[d] && !touches(p, d))
+
+/** 以比率計分的項目，次數低於此數時分數容易極端，標示僅供參考 */
+export const FEW = 5
+/** 沒有到位紀錄的場次只記失誤，無從得知總次數，因此不標示 */
+export const fewDims = (p: PlayerData, tracked: Tracked): Dim[] => {
+  const few = (n: number) => n > 0 && n < FEW
+  const out: Dim[] = PASS_DIMS.filter((d) => tracked[d] && few(touches(p, d)))
+  return few(p.stats.setGood + p.stats.setBad) ? [...out, 'set'] : out
+}
 
 /** 到位 100、未到位折算、失分 0 的平均；尚未取整 */
 export function passRate(p: PlayerData, d: PassDim, offCredit: number): number {
@@ -88,8 +98,10 @@ export interface Rated {
   tracked: Tracked
   /** 沒有觸球紀錄的接發或防守 */
   noTouch: Dim[]
+  /** 次數少、分數僅供參考的項目 */
+  few: Dim[]
   /** 只有「所有比賽」才有：出賽的各場，由新到舊 */
-  history?: { game: Game; scores: DimScores; overall: number; noTouch: Dim[] }[]
+  history?: { game: Game; scores: DimScores; overall: number; noTouch: Dim[]; few: Dim[] }[]
 }
 export interface TeamRating {
   rated: Rated[]
@@ -107,7 +119,7 @@ export function ratePlayer(p: PlayerData, settings: Settings, tracked: Tracked) 
   const noTouch = noTouchDims(p, tracked)
   const excluded = excludedDims(p, settings, noTouch)
   const scores = dimScores(p, settings, tracked)
-  return { scores, overall: overallScore(p, settings, scores, excluded), excluded, tracked, noTouch }
+  return { scores, overall: overallScore(p, settings, scores, excluded), excluded, tracked, noTouch, few: fewDims(p, tracked) }
 }
 
 export function summarize(rated: Rated[]): TeamRating {

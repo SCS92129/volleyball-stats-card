@@ -1,8 +1,8 @@
 import { DIMENSIONS, STAT_FIELDS, emptyStats } from './types'
-import type { DimScores, Game, Player, Store } from './types'
+import type { Dim, DimScores, Game, Player, Store } from './types'
 import {
-  NO_TOUCH_SCORE, PASS_DIMS, clamp, dimScores, excludedDims, hasRecord, hasSet, overallScore, passRate, ratePlayer,
-  rateTeam, summarize, touches, trackedIn,
+  FEW, NO_TOUCH_SCORE, PASS_DIMS, clamp, dimScores, excludedDims, fewDims, hasRecord, hasSet, overallScore, passRate,
+  ratePlayer, summarize, touches, trackedIn, rateTeam,
 } from './scoring'
 import type { PassDim, Rated, TeamRating, Tracked } from './scoring'
 import { playerKey } from './csv'
@@ -48,11 +48,17 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
       starter: false,
     }
     const history = played.map(({ game, player: p }) => {
-      const { scores, overall, noTouch } = ratePlayer(p, settings, trackedBy.get(game)!)
-      return { game, scores, overall, noTouch }
+      const { scores, overall, noTouch, few } = ratePlayer(p, settings, trackedBy.get(game)!)
+      return { game, scores, overall, noTouch, few }
     })
     const isTracked = (d: PassDim) => played.some(({ game }) => trackedBy.get(game)![d])
     const tracked: Tracked = { receive: isTracked('receive'), defense: isTracked('defense') }
+    // 只計有到位紀錄的場次，與比率採用的次數一致
+    const few = PASS_DIMS.filter((d) => {
+      const n = played.reduce((sum, { game, player: p }) => sum + (trackedBy.get(game)![d] ? touches(p, d) : 0), 0)
+      return n > 0 && n < FEW
+    }) as Dim[]
+    if (fewDims(player, tracked).includes('set')) few.push('set')
     const passScore = (d: PassDim): number | null => {
       const legacy = history.filter(({ game }) => !trackedBy.get(game)![d]).map((h) => h.scores[d])
       const counted = played.filter(({ game, player: p }) => trackedBy.get(game)![d] && touches(p, d))
@@ -84,6 +90,7 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
       excluded,
       tracked,
       noTouch,
+      few,
       history,
     }
   })

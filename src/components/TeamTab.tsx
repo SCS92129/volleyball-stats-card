@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { DIMENSIONS, STAT_FIELDS } from '../lib/types'
 import type { Player } from '../lib/types'
+import { FEW } from '../lib/scoring'
 import type { Rated, TeamRating } from '../lib/scoring'
 import { MAX_STARTERS } from '../lib/storage'
 import type { View } from '../lib/season'
@@ -27,7 +28,7 @@ function MiniCard({ rated, team }: { rated: Rated; team: TeamRating }) {
         </div>
       </div>
       <div className="mt-2 min-h-0 flex-1">
-        <RadarChart compact scores={scores} average={team.average} name={player.name} noTouch={rated.noTouch} />
+        <RadarChart compact scores={scores} average={team.average} name={player.name} noTouch={rated.noTouch} few={rated.few} />
       </div>
     </div>
   )
@@ -64,7 +65,7 @@ function TeamPoster({ starters, team, view }: { starters: Rated[]; team: TeamRat
         ))}
       </div>
       <footer className="flex h-[48px] shrink-0 items-center justify-center">
-        <RadarLegend name="球員個人" />
+        <RadarLegend name="球員個人" few={starters.some((r) => r.few.length > 0)} />
       </footer>
     </div>
   )
@@ -76,10 +77,11 @@ interface Column {
   value: (r: Rated) => number
   /** 沒有紀錄時顯示「－」並排在最後 */
   empty?: (r: Rated) => boolean
+  few?: (r: Rated) => boolean
 }
 const SCORE_COLUMNS: Column[] = [
   { key: 'overall', label: '綜合評分', value: (r) => r.overall },
-  ...DIMENSIONS.map((d) => ({ key: d.key, label: d.label, value: (r: Rated) => (r.noTouch.includes(d.key) ? -1 : r.scores[d.key]), empty: (r: Rated) => r.noTouch.includes(d.key) })),
+  ...DIMENSIONS.map((d) => ({ key: d.key, label: d.label, value: (r: Rated) => (r.noTouch.includes(d.key) ? -1 : r.scores[d.key]), empty: (r: Rated) => r.noTouch.includes(d.key), few: (r: Rated) => r.few.includes(d.key) })),
   { key: 'foul', label: '犯規失分', value: (r) => r.player.stats.foul },
 ]
 const RAW_COLUMNS: Column[] = STAT_FIELDS.map((f) => ({
@@ -104,6 +106,7 @@ function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
           <h2 className="text-lg font-bold">全隊數據排名</h2>
           <p className="text-sm text-slate-600">
             點選欄位名稱，依該項由高到低排名。
+            {!raw && rows.some((r) => r.few.length > 0) && `* 代表不到 ${FEW} 次，僅供參考。`}
             {season && (raw ? '次數為各場合計。' : '能力分數為各場平均，犯規為合計。')}
           </p>
         </div>
@@ -156,6 +159,7 @@ function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
                 {columns.map((c) => (
                   <td key={c.key} className={`px-3 ${c === sort ? 'bg-blue-50 font-bold' : ''}`}>
                     {c.empty?.(r) ? '－' : c.value(r)}
+                    {c.few?.(r) && <span className="text-amber-700">*</span>}
                   </td>
                 ))}
               </tr>
@@ -241,7 +245,7 @@ export default function TeamTab({ view, onToggleStarter }: Props) {
           ))}
         </div>
         <div className="mt-3">
-          <RadarLegend name="球員個人" />
+          <RadarLegend name="球員個人" few={starters.some((r) => r.few.length > 0)} />
         </div>
       </section>
       <Ranking team={team} season={view.scope === 'all'} />
