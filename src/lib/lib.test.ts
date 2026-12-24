@@ -10,6 +10,7 @@ import { LAYOUTS, countIgnored, countTally, detectLayout, isBent, outlineToStrok
 import type { SetTable, Stroke } from './tally'
 import { mergeSheets, parseSheets, toBase64 } from './sheetStore'
 import { cleanCondition, conditionHint, conditionText } from './condition'
+import { boxScore, percent } from './boxscore'
 import { emptyStats } from './types'
 import type { Game, PlayerData, Stats, Store } from './types'
 
@@ -363,6 +364,23 @@ describe('所有比賽', () => {
       ),
     ).rated
     expect(r.scores.attack).toBe(69) // (65 × 2 + 77) / 3
+  })
+  it('團隊數據：得分與失誤合計，比率只計有記總次數的場次', () => {
+    const a = game('2026-01-01', {
+      attackCount: 20, attackPoint: 10, attackError: 4, blockPoint: 2, servePoint: 3, serveError: 1,
+      receiveGood: 6, receiveOff: 2, receiveError: 2, setBad: 5, foul: 1,
+    })
+    a.players.push({ ...a.players[0], id: 'x', number: '2', name: '隊友', sets: 1, stats: { ...emptyStats(), attackCount: 5, attackPoint: 1 } })
+    const old = game('2026-01-02', { attackPoint: 8, receiveError: 9 }) // 沒記次數，只計得分與失誤
+    const one = boxScore([a])
+    expect(one.players[0]).toMatchObject({ points: 15, errorTotal: 8, sets: 2, attackRate: 0.5, attackEfficiency: 0.3, receiveRate: 0.6 })
+    expect(one.players[1]).toMatchObject({ points: 1, sets: 1, receiveRate: null })
+    expect(one.team).toMatchObject({ points: 16, attack: 11, block: 2, serve: 3, sets: 2, attackRate: 11 / 25 })
+    const both = boxScore([old, a, game('2026-01-03', {})])
+    expect(both.team).toMatchObject({ points: 24, errorTotal: 17, games: 2, sets: 4, attackRate: 11 / 25, receiveRate: 0.6 })
+    expect(both.players).toHaveLength(2)
+    expect(boxScore([old]).team.attackRate).toBeNull()
+    expect([percent(null), percent(0.305), percent(-0.2)]).toEqual(['－', '31%', '-20%'])
   })
   it('上場局數隨備份保存，開新比賽清空，不超過該場局數', () => {
     const s = store(game('2026-01-01', { foul: 1 }))

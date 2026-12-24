@@ -148,6 +148,8 @@ export interface View {
   basis: string
   fileLabel: string
   rating: TeamRating
+  /** 這個範圍內的比賽，由新到舊 */
+  games: Game[]
 }
 
 export const currentGame = (store: Store) =>
@@ -164,6 +166,7 @@ export function buildView(store: Store, scope: Scope): View {
       basis: `${match.sets} 局`,
       fileLabel: match.date || '未填日期',
       rating: rateTeam(game.players, store.settings, match.sets),
+      games: [game],
     }
   }
   const played = store.games.filter((g) => g.players.some(hasRecord))
@@ -174,5 +177,6 @@ export function buildView(store: Store, scope: Scope): View {
     basis: `${played.length} 場，共 ${played.reduce((n, g) => n + g.match.sets, 0)} 局`,
     fileLabel: '所有比賽',
     rating: rateSeason(store),
+    games: newestFirst(store.games),
   }
 }

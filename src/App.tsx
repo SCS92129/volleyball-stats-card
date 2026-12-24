@@ -7,6 +7,7 @@ import type { Scope } from './lib/season'
 import InputTab from './components/InputTab'
 import TeamTab from './components/TeamTab'
 import CardTab from './components/CardTab'
+import StatsTab from './components/StatsTab'
 import StarterTab from './components/StarterTab'
 import HistoryTab from './components/HistoryTab'
 import SettingsTab from './components/SettingsTab'
@@ -14,6 +15,7 @@ import SettingsTab from './components/SettingsTab'
 const TABS = [
   { id: 'input', label: '數據輸入' },
   { id: 'team', label: '全隊總覽' },
+  { id: 'stats', label: '團隊數據' },
   { id: 'card', label: '個人分析卡' },
   { id: 'starter', label: '先發參考' },
   { id: 'history', label: '比賽紀錄' },
@@ -102,7 +104,7 @@ export default function App() {
   }, [])
 
   const { match } = state
-  const scoped = tab === 'team' || tab === 'card' || tab === 'settings'
+  const scoped = tab === 'team' || tab === 'stats' || tab === 'card' || tab === 'settings'
   const rating = scoped || tab === 'starter'
   return (
     <>
@@ -120,7 +122,7 @@ export default function App() {
                 key={t.id}
                 href={`#${t.id}`}
                 aria-current={tab === t.id ? 'page' : undefined}
-                className={`flex flex-1 items-center justify-center px-0.5 py-3 text-xs whitespace-nowrap sm:text-sm md:px-3 lg:px-4 ${
+                className={`flex flex-1 items-center justify-center py-3 text-[11px] whitespace-nowrap sm:text-sm md:px-2 lg:px-4 ${
                   tab === t.id ? 'bg-blue-600 font-bold text-white' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -165,6 +167,8 @@ export default function App() {
           </div>
         ) : tab === 'starter' ? (
           <StarterTab view={view} />
+        ) : tab === 'stats' ? (
+          <StatsTab view={view} />
         ) : tab === 'team' ? (
           <TeamTab view={view} onToggleStarter={toggleStarter} />
         ) : (

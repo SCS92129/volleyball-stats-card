@@ -1,0 +1,90 @@
+import type { Game, PlayerData, Stats } from './types'
+import { hasRecord, setsPlayed, touches, trackedIn } from './scoring'
+import { playerKey } from './csv'
+
+/** 轉播常見的得分與成功率。比率只計有記總次數的場次，沒有時為 null */
+export interface Line {
+  key: string
+  number: string
+  name: string
+  games: number
+  sets: number
+  attack: number
+  block: number
+  serve: number
+  points: number
+  errors: Record<(typeof ERRORS)[number]['key'], number>
+  errorTotal: number
+  attackRate: number | null
+  attackEfficiency: number | null
+  receiveRate: number | null
+}
+
+/** 直接失分；未到位、舉球沒到位不是失分，不列入 */
+export const ERRORS = [
+  { key: 'attackError', label: '攻擊' },
+  { key: 'serveError', label: '發球' },
+  { key: 'receiveError', label: '接發' },
+  { key: 'defenseError', label: '防守' },
+  { key: 'blockError', label: '攔網' },
+  { key: 'foul', label: '犯規' },
+] as const
+
+type Entry = { player: PlayerData; tracked: ReturnType<typeof trackedIn>; sets: number }
+
+function line(entries: Entry[], who: Pick<Line, 'key' | 'number' | 'name' | 'games' | 'sets'>): Line {
+  const sum = (f: (e: Entry) => number, rows = entries) => rows.reduce((n, e) => n + f(e), 0)
+  const total = (k: keyof Stats) => sum((e) => e.player.stats[k])
+  const rate = (d: 'attack' | 'receive', f: (s: Stats) => number) => {
+    const rows = entries.filter((e) => e.tracked[d])
+    const n = sum((e) => touches(e.player, d), rows)
+    return n ? sum((e) => f(e.player.stats), rows) / n : null
+  }
+  const [attack, block, serve] = [total('attackPoint'), total('blockPoint'), total('servePoint')]
+  const errors = Object.fromEntries(ERRORS.map(({ key }) => [key, total(key)])) as Line['errors']
+  return {
+    ...who,
+    attack,
+    block,
+    serve,
+    points: attack + block + serve,
+    errors,
+    errorTotal: Object.values(errors).reduce((a, b) => a + b, 0),
+    attackRate: rate('attack', (s) => s.attackPoint),
+    attackEfficiency: rate('attack', (s) => s.attackPoint - s.attackError),
+    receiveRate: rate('receive', (s) => s.receiveGood),
+  }
+}
+
+/** games 由新到舊或任意順序皆可；同背號＋姓名視為同一位 */
+export function boxScore(games: Game[]): { players: Line[]; team: Line } {
+  const groups = new Map<string, Entry[]>()
+  const played = games.filter((g) => g.players.some(hasRecord))
+  for (const { players, match } of played) {
+    const tracked = trackedIn(players)
+    for (const player of players.filter(hasRecord)) {
+      const key = playerKey(player)
+      groups.set(key, [...(groups.get(key) ?? []), { player, tracked, sets: setsPlayed(player, match.sets) }])
+    }
+  }
+  return {
+    players: [...groups].map(([key, entries]) =>
+      line(entries, {
+        key,
+        number: entries[0].player.number,
+        name: entries[0].player.name,
+        games: entries.length,
+        sets: entries.reduce((n, e) => n + e.sets, 0),
+      }),
+    ),
+    team: line([...groups.values()].flat(), {
+      key: 'team',
+      number: '',
+      name: '全隊',
+      games: played.length,
+      sets: played.reduce((n, g) => n + g.match.sets, 0),
+    }),
+  }
+}
+
+export const percent = (v: number | null) => (v === null ? '－' : `${Math.round(v * 100)}%`)
