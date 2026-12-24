@@ -38,9 +38,9 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
   const { player, scores, overall, excluded, history, tracked, noTouch } = rated
   const s = player.stats
   const raw = (d: Dim) => [
-    ...RAW[d](s),
     ...(d === 'receive' && tracked.receive ? [`到位 ${s.receiveGood}`] : []),
     ...(d === 'defense' && tracked.defense ? [`到位 ${s.defenseGood}`] : []),
+    ...RAW[d](s),
   ]
   const notes = { ...draftNotes(rated), ...player.notes }
   const name = player.name || '未命名'

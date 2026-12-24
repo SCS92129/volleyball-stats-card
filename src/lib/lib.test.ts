@@ -300,26 +300,37 @@ describe('手寫記分表', () => {
     expect(rows[1].counts[5]).toBe(7)
     expect(rows.flatMap((r) => r.suspect)).not.toContain(true)
   })
-  it('新版每一欄對應到正確的數據', () => {
-    const { cols, fields } = LAYOUTS.v3
+  it.each(['v3', 'v4'] as const)('%s 每一欄對應到正確的數據', (v) => {
+    const { cols, fields } = LAYOUTS[v]
     expect(cols).toHaveLength(fields.length + 2)
     expect(LAYOUTS.v2.cols).toHaveLength(LAYOUTS.v2.fields.length + 2)
     const strokes = fields.flatMap((_, i): Stroke[] =>
       Array.from({ length: i + 1 }, () => [[cols[i + 1] + 8, 478], [cols[i + 1] + 18, 478]]),
     )
-    const [row] = countTally(strokes, { ...table, layout: LAYOUTS.v3 })
+    const [row] = countTally(strokes, { ...table, layout: LAYOUTS[v] })
     expect(row.counts).toEqual(fields.map((_, i) => i + 1))
-    expect(fields.slice(5, 11)).toEqual([
-      'receiveError', 'receiveOff', 'receiveGood', 'defenseError', 'defenseOff', 'defenseGood',
-    ])
+    expect(new Set(fields).size).toBe(16)
+    expect(fields.slice(5, 11)).toEqual(
+      v === 'v3'
+        ? ['receiveError', 'receiveOff', 'receiveGood', 'defenseError', 'defenseOff', 'defenseGood']
+        : ['receiveGood', 'receiveError', 'receiveOff', 'defenseGood', 'defenseError', 'defenseOff'],
+    )
   })
   it('依表頭分辨 v2 與新版', () => {
     const v2 = '接發 防守 失分 未到位 失分 未到位 到位 沒到位'
-    const v3 = '接發 失分 未到位 到位 防守 失分 未 到位 到位 舉球 到位 沒到位'
-    expect(detectLayout(v2 + v2)).toBe(LAYOUTS.v2)
-    expect(detectLayout(v3)).toBe(LAYOUTS.v3)
-    expect(detectLayout(v3 + v3)).toBe(LAYOUTS.v3)
-    expect(detectLayout('')).toBe(LAYOUTS.v2)
+    expect(detectLayout(v2 + v2, [])).toBe(LAYOUTS.v2)
+    expect(detectLayout('', [])).toBe(LAYOUTS.v2)
+    // 文字先後相同，只有「未到位」印的位置不同
+    const text = '接發 失分 未到位 到位 防守 失分 未 到位 到位 舉球 到位 沒到位'
+    const at = (receive: number, defense: number) => {
+      const xs = Array.from(text, () => 0)
+      xs[text.indexOf('未')] = receive
+      xs[text.lastIndexOf('未')] = defense
+      return xs
+    }
+    expect(detectLayout(text, at(309, 444))).toBe(LAYOUTS.v3)
+    expect(detectLayout(text, at(364, 499))).toBe(LAYOUTS.v4)
+    expect(detectLayout(text + text, [...at(309, 444), ...at(309, 444)])).toBe(LAYOUTS.v3)
   })
   it('整頁縮放後仍能對齊', () => {
     const k = 0.7

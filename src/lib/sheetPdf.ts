@@ -68,17 +68,21 @@ async function readStrokes(page: PDFPageProxy, OPS: Pdfjs['OPS']): Promise<Strok
 async function findTables(page: PDFPageProxy, pageNumber: number): Promise<SetTable[]> {
   const scale = page.getViewport({ scale: 1 }).width / PAGE_WIDTH
   const { items } = await page.getTextContent()
-  // 「第一局」可能因字型分段被拆成多個文字項目，先接起來再找，並記住每個字元的高度
+  // 「第一局」可能因字型分段被拆成多個文字項目，先接起來再找，並記住每個字元的位置
   let text = ''
   const heights: number[] = []
+  const xs: number[] = []
   for (const item of items) {
     if (!('str' in item)) continue
     // 有些 PDF 把「一」「二」存成外觀相同的部首字元（⼀、⼆），先轉回一般字
     const str = item.str.normalize('NFKC')
     text += str
-    for (let i = 0; i < str.length; i++) heights.push(item.transform[5])
+    for (let i = 0; i < str.length; i++) {
+      heights.push(item.transform[5])
+      xs.push((item.transform[4] + (item.width * i) / str.length) / scale)
+    }
   }
-  const layout = detectLayout(text)
+  const layout = detectLayout(text, xs)
   return [...text.matchAll(/第\s*([一二三四五])\s*局/g)].map((m) => ({
     set: '一二三四五'.indexOf(m[1]) + 1,
     page: pageNumber,

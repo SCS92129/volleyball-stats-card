@@ -20,11 +20,11 @@ const FACT: Record<Dim, (s: Stats) => string> = {
   attack: (s) => `攻擊得 ${s.attackPoint} 失 ${s.attackError}`,
   receive: (s) =>
     s.receiveGood
-      ? `接發到位 ${s.receiveGood}、未到位 ${s.receiveOff}、失分 ${s.receiveError}`
+      ? `接發到位 ${s.receiveGood}、失分 ${s.receiveError}、未到位 ${s.receiveOff}`
       : s.receiveError + s.receiveOff ? `接發失分 ${s.receiveError}、未到位 ${s.receiveOff}` : '接發零失誤',
   defense: (s) =>
     s.defenseGood
-      ? `防守到位 ${s.defenseGood}、未到位 ${s.defenseOff}、失分 ${s.defenseError}`
+      ? `防守到位 ${s.defenseGood}、失分 ${s.defenseError}、未到位 ${s.defenseOff}`
       : s.defenseError + s.defenseOff ? `防守失分 ${s.defenseError}、未到位 ${s.defenseOff}` : '防守零失誤',
   block: (s) => `攔網得 ${s.blockPoint} 失 ${s.blockError}`,
   set: (s) => `舉球到位 ${s.setGood}、沒到位 ${s.setBad}`,

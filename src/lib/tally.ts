@@ -18,23 +18,46 @@ export const LAYOUTS = {
     ],
     fields: KEYS.filter((k) => k !== 'receiveGood' && k !== 'defenseGood'),
   },
-  /** public/score-sheet.pdf */
+  /** 接發、防守依序為失分、未到位、到位 */
   v3: {
     cols: [
       27.7, 65.7, 105.4, 145.1, 184.8, 224.4, 264.1, 303.8, 343.5, 398.5, 438.2, 477.9, 532.9, 572.6, 612.2, 667.2,
+      722.2, 761.9,
+    ],
+    fields: [
+      ...KEYS.slice(0, 5),
+      'receiveError', 'receiveOff', 'receiveGood', 'defenseError', 'defenseOff', 'defenseGood',
+      ...KEYS.slice(11),
+    ],
+  },
+  /** public/score-sheet.pdf：接發、防守依序為到位、失分、未到位 */
+  v4: {
+    cols: [
+      27.7, 65.7, 105.4, 145.1, 184.8, 224.4, 264.1, 319.1, 358.8, 398.5, 453.5, 493.2, 532.9, 572.6, 612.2, 667.2,
       722.2, 761.9,
     ],
     fields: KEYS,
   },
 } satisfies Record<string, Layout>
 
-/** 新版每局有 3 個單獨的「到位」（接發、防守、舉球），v2 只有舉球 1 個；以「沒到位」的數量為局數基準 */
-export function detectLayout(text: string): Layout {
+/**
+ * v3、v4 每局有 3 個單獨的「到位」（接發、防守、舉球），v2 只有舉球 1 個；以「沒到位」的數量為局數基準。
+ * v3 與 v4 的字樣相同、只有順序不同，而文字在 PDF 內的先後不一定等於畫面順序，因此看「未到位」印在哪一欄。
+ * xs 為 text 每個字元的水平位置（A4 橫式的 PDF 點）。
+ */
+export function detectLayout(text: string, xs: number[]): Layout {
   const t = text.replace(/\s/g, '')
   const count = (word: string) => t.split(word).length - 1
   const sets = count('沒到位')
   const good = count('到位') - count('未到位') - sets
-  return sets > 0 && good >= sets * 2 ? LAYOUTS.v3 : LAYOUTS.v2
+  if (!sets || good < sets * 2) return LAYOUTS.v2
+  const marks = [...text.matchAll(/未\s*到\s*位/g)].map((m) => xs[m.index])
+  const hits = ({ cols, fields }: Layout) =>
+    marks.filter((x) => {
+      const field = fields[cols.findIndex((c, i) => x >= c && x < cols[i + 1]) - 1]
+      return field === 'receiveOff' || field === 'defenseOff'
+    }).length
+  return hits(LAYOUTS.v3) > hits(LAYOUTS.v4) ? LAYOUTS.v3 : LAYOUTS.v4
 }
 
 export const PAGE_WIDTH = 841.92
