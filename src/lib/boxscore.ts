@@ -2,6 +2,15 @@ import type { Game, PlayerData, Stats } from './types'
 import { hasRecord, setsPlayed, touches, trackedIn } from './scoring'
 import { playerKey } from './csv'
 
+/** of 為總次數；hit 為得分、到位，或得失分相減後的淨得分 */
+export interface Rate {
+  hit: number
+  of: number
+}
+/** 少於這個次數的比率起伏很大，標示僅供參考 */
+export const ENOUGH_TOUCHES = 20
+export const isFew = (r: Rate | null) => r !== null && r.of < ENOUGH_TOUCHES
+
 /** 轉播常見的得分與成功率。比率只計有記總次數的場次，沒有時為 null */
 export interface Line {
   key: string
@@ -15,9 +24,9 @@ export interface Line {
   points: number
   errors: Record<(typeof ERRORS)[number]['key'], number>
   errorTotal: number
-  attackRate: number | null
-  attackEfficiency: number | null
-  receiveRate: number | null
+  attackRate: Rate | null
+  attackEfficiency: Rate | null
+  receiveRate: Rate | null
 }
 
 /** 直接失分；未到位、舉球沒到位不是失分，不列入 */
@@ -35,10 +44,10 @@ type Entry = { player: PlayerData; tracked: ReturnType<typeof trackedIn>; sets: 
 function line(entries: Entry[], who: Pick<Line, 'key' | 'number' | 'name' | 'games' | 'sets'>): Line {
   const sum = (f: (e: Entry) => number, rows = entries) => rows.reduce((n, e) => n + f(e), 0)
   const total = (k: keyof Stats) => sum((e) => e.player.stats[k])
-  const rate = (d: 'attack' | 'receive', f: (s: Stats) => number) => {
+  const rate = (d: 'attack' | 'receive', f: (s: Stats) => number): Rate | null => {
     const rows = entries.filter((e) => e.tracked[d])
     const n = sum((e) => touches(e.player, d), rows)
-    return n ? sum((e) => f(e.player.stats), rows) / n : null
+    return n ? { hit: sum((e) => f(e.player.stats), rows), of: n } : null
   }
   const [attack, block, serve] = [total('attackPoint'), total('blockPoint'), total('servePoint')]
   const errors = Object.fromEntries(ERRORS.map(({ key }) => [key, total(key)])) as Line['errors']
@@ -87,4 +96,23 @@ export function boxScore(games: Game[]): { players: Line[]; team: Line } {
   }
 }
 
-export const percent = (v: number | null) => (v === null ? '－' : `${Math.round(v * 100)}%`)
+export const percent = (r: Rate | null) => (r === null ? '－' : `${Math.round((r.hit / r.of) * 100)}%`)
+
+/** 由高到低；次數不足的排在足夠的之後，沒有紀錄的排最後 */
+export function rankBy(lines: Line[], value: (l: Line) => number | Rate | null): { line: Line; rank: number | null }[] {
+  const order = (l: Line): [number, number] => {
+    const v = value(l)
+    if (v === null) return [2, 0]
+    return typeof v === 'number' ? [0, v] : [isFew(v) ? 1 : 0, v.hit / v.of]
+  }
+  const ahead = (a: Line, b: Line) => {
+    const [x, y] = [order(a), order(b)]
+    return x[0] - y[0] || y[1] - x[1]
+  }
+  return [...lines]
+    .sort((a, b) => ahead(a, b) || b.points - a.points)
+    .map((line) => ({
+      line,
+      rank: value(line) === null ? null : 1 + lines.filter((x) => ahead(x, line) < 0).length,
+    }))
+}

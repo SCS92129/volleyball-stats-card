@@ -10,7 +10,7 @@ import { LAYOUTS, countIgnored, countTally, detectLayout, isBent, outlineToStrok
 import type { SetTable, Stroke } from './tally'
 import { mergeSheets, parseSheets, toBase64 } from './sheetStore'
 import { cleanCondition, conditionHint, conditionText } from './condition'
-import { boxScore, percent } from './boxscore'
+import { boxScore, isFew, percent, rankBy } from './boxscore'
 import { emptyStats } from './types'
 import type { Game, PlayerData, Stats, Store } from './types'
 
@@ -373,14 +373,27 @@ describe('所有比賽', () => {
     a.players.push({ ...a.players[0], id: 'x', number: '2', name: '隊友', sets: 1, stats: { ...emptyStats(), attackCount: 5, attackPoint: 1 } })
     const old = game('2026-01-02', { attackPoint: 8, receiveError: 9 }) // 沒記次數，只計得分與失誤
     const one = boxScore([a])
-    expect(one.players[0]).toMatchObject({ points: 15, errorTotal: 8, sets: 2, attackRate: 0.5, attackEfficiency: 0.3, receiveRate: 0.6 })
+    expect(one.players[0]).toMatchObject({ points: 15, errorTotal: 8, sets: 2, attackRate: { hit: 10, of: 20 }, attackEfficiency: { hit: 6, of: 20 }, receiveRate: { hit: 6, of: 10 } })
     expect(one.players[1]).toMatchObject({ points: 1, sets: 1, receiveRate: null })
-    expect(one.team).toMatchObject({ points: 16, attack: 11, block: 2, serve: 3, sets: 2, attackRate: 11 / 25 })
+    expect(one.team).toMatchObject({ points: 16, attack: 11, block: 2, serve: 3, sets: 2, attackRate: { hit: 11, of: 25 } })
     const both = boxScore([old, a, game('2026-01-03', {})])
-    expect(both.team).toMatchObject({ points: 24, errorTotal: 17, games: 2, sets: 4, attackRate: 11 / 25, receiveRate: 0.6 })
+    expect(both.team).toMatchObject({ points: 24, errorTotal: 17, games: 2, sets: 4, attackRate: { hit: 11, of: 25 }, receiveRate: { hit: 6, of: 10 } })
     expect(both.players).toHaveLength(2)
     expect(boxScore([old]).team.attackRate).toBeNull()
-    expect([percent(null), percent(0.305), percent(-0.2)]).toEqual(['－', '31%', '-20%'])
+    expect([percent(null), percent({ hit: 11, of: 30 }), percent({ hit: -1, of: 5 })]).toEqual(['－', '37%', '-20%'])
+  })
+  it('比率排名：不到 20 次的排在足夠的後面，沒有紀錄的不給名次', () => {
+    const g = game('2026-01-01', {})
+    const add = (name: string, attackCount: number, attackPoint: number) => ({
+      ...g.players[0], id: name, name, stats: { ...emptyStats(), attackCount, attackPoint, foul: 1 },
+    })
+    g.players = [add('一球', 1, 1), add('甲', 20, 6), add('乙', 40, 20), add('丙', 19, 9), add('無', 0, 0)]
+    const { players } = boxScore([g])
+    expect(rankBy(players, (l) => l.attackRate).map((x) => [x.line.name, x.rank])).toEqual([
+      ['乙', 1], ['甲', 2], ['一球', 3], ['丙', 4], ['無', null],
+    ])
+    expect(players.map((l) => isFew(l.attackRate))).toEqual([true, false, false, true, false])
+    expect(rankBy(players, (l) => l.errorTotal).map((x) => x.rank)).toEqual([1, 1, 1, 1, 1])
   })
   it('上場局數隨備份保存，開新比賽清空，不超過該場局數', () => {
     const s = store(game('2026-01-01', { foul: 1 }))
