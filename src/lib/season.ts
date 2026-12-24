@@ -5,7 +5,8 @@ import {
   ratePlayer, rateTeam, setsPlayed, summarize, touches, trackedIn, weightlessDims,
 } from './scoring'
 import type { RateDim, Rated, TeamRating, Tracked } from './scoring'
-import { playerKey } from './csv'
+import { describe, identify } from './roster'
+import type { Identity } from './roster'
 import { MAX_STARTERS } from './storage'
 
 /** 日期新到舊；同一天則較晚建立的在前 */
@@ -16,6 +17,9 @@ export const newestFirst = (games: Game[]) =>
     .map(({ game }) => game)
 
 export const gameLabel = ({ match }: Game) => `${match.date || '未填日期'} VS. ${match.opponent || '未填對手'}`
+
+/** 「所有比賽」的球員 id 為這個字首加上球員的鍵 */
+export const SEASON_ID = 'season:'
 
 /** 先發參考：場次足夠才列入比較、視為差不多的分差、近況採計的場數 */
 export const ENOUGH_GAMES = 3
@@ -29,23 +33,27 @@ export const enoughData = (r: Rated) => (r.history?.length ?? 0) >= ENOUGH_GAMES
  * 舉球本來就是比率，因此用全部場次的到位率。
  * 接發、防守與有記次數的攻擊同理：有紀錄的場次合併計算比率，再與沒有到位紀錄的舊場次依場數平均。
  */
-export function rateSeason({ games, settings, season }: Store): TeamRating {
+/** withGraduates 為 false 時，畢業生不列入名單與全隊平均 */
+export function rateSeason({ games, settings, season, roster }: Store, withGraduates = false): TeamRating {
+  const who = identify(games, roster)
   const groups = new Map<string, { game: Game; player: Player }[]>()
   const trackedBy = new Map<Game, Tracked>()
   for (const game of newestFirst(games)) {
     trackedBy.set(game, trackedIn(game.players))
     for (const player of game.players.filter(hasRecord)) {
-      const key = playerKey(player)
+      const key = who.key(player)
+      if (!withGraduates && roster.graduated.includes(key)) continue
       groups.set(key, [...(groups.get(key) ?? []), { game, player }])
     }
   }
 
   const rate = (key: string, played: { game: Game; player: Player }[]) => {
-    const { number, name, position } = played[0].player
+    const { position } = played[0].player
+    const { number, name } = describe(key, played.map((x) => x.player), who)
     const stats = emptyStats()
     for (const { player } of played) for (const f of STAT_FIELDS) stats[f.key] += player.stats[f.key]
     const player: Player = {
-      id: `season:${key}`,
+      id: SEASON_ID + key,
       number,
       name,
       position,
@@ -116,19 +124,20 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
     }
   })
 
+  const keyOf = (r: Rated) => r.player.id.slice(SEASON_ID.length)
   const starters = new Set(
     season.starters ??
       [...rated]
         .sort((a, b) => b.history.length - a.history.length || b.overall - a.overall)
         .slice(0, MAX_STARTERS)
-        .map((r) => playerKey(r.player)),
+        .map(keyOf),
   )
-  for (const r of rated) r.player.starter = starters.has(playerKey(r.player))
+  for (const r of rated) r.player.starter = starters.has(keyOf(r))
   rated.sort((a, b) => Number(a.player.number) - Number(b.player.number))
   return summarize(rated)
 }
 
-/** 同背號不同姓名，多半是某一場打錯字，會讓同一人被拆成兩位 */
+/** 目前背號相同但姓名不同，多半是某一場打錯字，會讓同一人被拆成兩位 */
 export function nameConflicts(rated: Rated[]): string[] {
   const names = new Map<string, string[]>()
   for (const { player: p } of rated) {
@@ -150,12 +159,16 @@ export interface View {
   rating: TeamRating
   /** 這個範圍內的比賽，由新到舊 */
   games: Game[]
+  identity: Identity
+  /** 是否列入這位球員；單場一律列入 */
+  includes: (key: string) => boolean
 }
 
 export const currentGame = (store: Store) =>
   store.games.find((g) => g.id === store.currentId) ?? store.games[0]
 
-export function buildView(store: Store, scope: Scope): View {
+export function buildView(store: Store, scope: Scope, withGraduates = false): View {
+  const identity = identify(store.games, store.roster)
   const game = currentGame(store)
   const { match } = game
   if (scope === 'game') {
@@ -167,16 +180,21 @@ export function buildView(store: Store, scope: Scope): View {
       fileLabel: match.date || '未填日期',
       rating: rateTeam(game.players, store.settings, match.sets),
       games: [game],
+      identity,
+      includes: () => true,
     }
   }
-  const played = store.games.filter((g) => g.players.some(hasRecord))
+  const includes = (key: string) => withGraduates || !store.roster.graduated.includes(key)
+  const played = store.games.filter((g) => g.players.some((p) => hasRecord(p) && includes(identity.key(p))))
   return {
     scope,
     team: match.team,
     label: '所有比賽',
     basis: `${played.length} 場，共 ${played.reduce((n, g) => n + g.match.sets, 0)} 局`,
     fileLabel: '所有比賽',
-    rating: rateSeason(store),
+    rating: rateSeason(store, withGraduates),
     games: newestFirst(store.games),
+    identity,
+    includes,
   }
 }

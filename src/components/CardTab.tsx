@@ -7,7 +7,6 @@ import { FEW_NOTE } from '../lib/scoring'
 import type { Rated } from '../lib/scoring'
 import { gameLabel } from '../lib/season'
 import type { View } from '../lib/season'
-import { playerKey } from '../lib/csv'
 import { draftNotes } from '../lib/insights'
 import { cardFilename, download, renderPng, safeName, uniqueName } from '../lib/export'
 import PlayerCard, { CARD_H, CARD_W, NOTE_ROWS } from './PlayerCard'
@@ -21,14 +20,14 @@ interface Props {
 export default function CardTab({ view, onNotes }: Props) {
   const team = view.rating
   const season = view.scope === 'all'
-  const [selected, setSelected] = useState({ id: '', key: '' })
+  const [selected, setSelected] = useState({ id: '', number: '', name: '' })
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const [overflow, setOverflow] = useState(false)
-  // 切換比賽或範圍後 id 可能不同，用背號＋姓名停留在同一位球員
+  // 切換比賽或範圍後 id 可能不同，用姓名（沒有姓名時用背號）停留在同一位球員
   const current =
     team.rated.find((r) => r.player.id === selected.id) ??
-    team.rated.find((r) => playerKey(r.player) === selected.key) ??
+    team.rated.find(({ player: p }) => (selected.name ? p.name === selected.name : p.number === selected.number)) ??
     team.rated[0]
   const { player } = current
   const draft = draftNotes(current, team)
@@ -77,7 +76,7 @@ export default function CardTab({ view, onNotes }: Props) {
           <button
             key={p.id}
             aria-current={p.id === player.id}
-            onClick={() => setSelected({ id: p.id, key: playerKey(p) })}
+            onClick={() => setSelected({ id: p.id, number: p.number, name: p.name })}
             className={`flex shrink-0 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm ${
               p.id === player.id
                 ? 'border-blue-600 bg-blue-600 text-white'

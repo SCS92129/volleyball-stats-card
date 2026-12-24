@@ -4,6 +4,7 @@ import type { Player, StatKey, Stats } from '../lib/types'
 import { SheetError, readSheet } from '../lib/sheetPdf'
 import type { SheetReading } from '../lib/sheetPdf'
 import type { Layout } from '../lib/tally'
+import { markChanged } from '../lib/backup'
 import { SHEET_TYPES, addSheets, loadSheets, openSheet, removeSheet } from '../lib/sheetStore'
 import type { SheetFile } from '../lib/sheetStore'
 
@@ -106,7 +107,9 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
     )
     let note = ''
     try {
-      setFiles(await addSheets(gameId, next))
+      const saved = await addSheets(gameId, next)
+      if (saved.length > files.length) markChanged(gameId)
+      setFiles(saved)
     } catch {
       note = '檔案無法保存在這個瀏覽器（可能是無痕模式或空間不足），請自行保留原檔。'
     }

@@ -1,6 +1,8 @@
 import { DIMENSIONS, POSITIONS, STAT_FIELDS, emptyStats } from './types'
-import type { AppState, DimScores, Game, Notes, Player, PlayerData, Settings, Store } from './types'
+import type { AppState, DimScores, Game, Notes, Player, PlayerData, Roster, Settings, Store } from './types'
 import type { SheetBackup } from './sheetStore'
+import { emptyRoster, identify } from './roster'
+import type { Identity, RosterEntry } from './roster'
 import { cleanCondition } from './condition'
 import { DEFAULT_SETTINGS } from './scoring'
 import { sampleState } from './sample'
@@ -102,16 +104,25 @@ export const today = () => new Date().toLocaleDateString('sv-SE')
 
 export const newGame = (data: Omit<Game, 'id'>): Game => ({ id: newId().replace('p-', 'g-'), ...data })
 
+/** 畢業生不帶入新比賽；從舊比賽開新比賽時，背號改用最近的 */
+function current(players: Player[], roster?: RosterEntry[], identity?: Identity): Player[] {
+  if (!roster || !identity) return players
+  return players.flatMap((p) => {
+    const entry = roster.find((r) => r.key === identity.key(p))
+    return entry?.graduated ? [] : [{ ...p, number: entry?.number || p.number }]
+  })
+}
+
 /** 開新比賽時沿用名單與先發，次數歸零，評語、上場局數與當天狀態清空 */
-export const nextGame = ({ match, players }: Game): Game =>
+export const nextGame = ({ match, players }: Game, roster?: RosterEntry[], identity?: Identity): Game =>
   newGame({
     match: { ...match, opponent: '', date: today() },
-    players: players.map(({ condition: _, sets: __, ...p }) => ({ ...p, stats: emptyStats(), notes: {} })),
+    players: current(players, roster, identity).map(({ condition: _, sets: __, ...p }) => ({ ...p, stats: emptyStats(), notes: {} })),
   })
 
 const storeFrom = ({ match, players, settings }: AppState): Store => {
   const game = newGame({ match, players })
-  return { games: [game], currentId: game.id, settings, season: { notes: {}, starters: null } }
+  return { games: [game], currentId: game.id, settings, season: { notes: {}, starters: null }, roster: emptyRoster() }
 }
 
 /** 不是有效的多場資料時回傳 null */
@@ -129,17 +140,34 @@ export function sanitizeStore(raw: any): Store | null {
     games.push(game)
   }
   if (!games.length) return null
+  const roster = cleanRoster(raw.roster)
+  // 較早以背號＋姓名為鍵，轉成現在的鍵；已是新鍵的不變
+  const who = identify(games, roster)
+  const rekey = (k: string) => {
+    const at = k.indexOf('\u0000')
+    return at < 0 ? k : who.key({ number: k.slice(0, at), name: k.slice(at + 1) })
+  }
   return {
     games,
     currentId: ids.has(raw.currentId) ? raw.currentId : games[0].id,
     settings: sanitize({ players: [], settings: raw.settings }).settings,
     // 較早的紀錄與備份沒有這一項
     season: {
-      notes: Object.fromEntries(Object.entries(raw.season?.notes ?? {}).map(([k, v]) => [k, cleanNotes(v)])),
+      notes: Object.fromEntries(Object.entries(raw.season?.notes ?? {}).map(([k, v]) => [rekey(k), cleanNotes(v)])),
       starters: Array.isArray(raw.season?.starters)
-        ? raw.season.starters.filter((k: unknown) => typeof k === 'string')
+        ? [...new Set<string>(raw.season.starters.filter((k: unknown) => typeof k === 'string').map(rekey))]
         : null,
     },
+    roster,
+  }
+}
+
+function cleanRoster(raw: any): Roster {
+  return {
+    graduated: Array.isArray(raw?.graduated) ? raw.graduated.filter((k: unknown) => typeof k === 'string') : [],
+    merged: Object.fromEntries(
+      Object.entries(raw?.merged ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'),
+    ),
   }
 }
 
@@ -208,6 +236,20 @@ export function mergeBackup(store: Store, backup: Store): Store {
     season: {
       notes: { ...store.season.notes, ...backup.season.notes },
       starters: store.season.starters ?? backup.season.starters,
+    },
+    roster: mergeRoster(store, backup),
+  }
+}
+
+/** 這台裝置已認得的球員以這台的標記為準，其餘採用備份的 */
+function mergeRoster(store: Store, backup: Store): Roster {
+  const who = identify(store.games, store.roster)
+  const known = new Set(store.games.flatMap((g) => g.players.flatMap((p) => [who.base(p), who.key(p)])))
+  return {
+    graduated: [...new Set([...store.roster.graduated, ...backup.roster.graduated.filter((k) => !known.has(k))])],
+    merged: {
+      ...Object.fromEntries(Object.entries(backup.roster.merged).filter(([k]) => !known.has(k))),
+      ...store.roster.merged,
     },
   }
 }

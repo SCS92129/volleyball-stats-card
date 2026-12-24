@@ -1,6 +1,7 @@
 import type { Game, PlayerData, Stats } from './types'
 import { hasRecord, setsPlayed, touches, trackedIn } from './scoring'
-import { playerKey } from './csv'
+import { describe, emptyRoster, identify } from './roster'
+import type { Identity } from './roster'
 
 /** of 為總次數；hit 為得分、到位，或得失分相減後的淨得分 */
 export interface Rate {
@@ -65,14 +66,19 @@ function line(entries: Entry[], who: Pick<Line, 'key' | 'number' | 'name' | 'gam
   }
 }
 
-/** games 由新到舊或任意順序皆可；同背號＋姓名視為同一位 */
-export function boxScore(games: Game[]): { players: Line[]; team: Line } {
+/** games 由新到舊；includes 為 false 的球員不列入個人與全隊數據 */
+export function boxScore(
+  games: Game[],
+  who: Identity = identify(games, emptyRoster()),
+  includes: (key: string) => boolean = () => true,
+): { players: Line[]; team: Line } {
   const groups = new Map<string, Entry[]>()
-  const played = games.filter((g) => g.players.some(hasRecord))
+  const played = games.filter((g) => g.players.some((p) => hasRecord(p) && includes(who.key(p))))
   for (const { players, match } of played) {
     const tracked = trackedIn(players)
     for (const player of players.filter(hasRecord)) {
-      const key = playerKey(player)
+      const key = who.key(player)
+      if (!includes(key)) continue
       groups.set(key, [...(groups.get(key) ?? []), { player, tracked, sets: setsPlayed(player, match.sets) }])
     }
   }
@@ -80,8 +86,7 @@ export function boxScore(games: Game[]): { players: Line[]; team: Line } {
     players: [...groups].map(([key, entries]) =>
       line(entries, {
         key,
-        number: entries[0].player.number,
-        name: entries[0].player.name,
+        ...describe(key, entries.map((e) => e.player), who),
         games: entries.length,
         sets: entries.reduce((n, e) => n + e.sets, 0),
       }),

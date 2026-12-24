@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SETTINGS, dimScores, overallScore, rateTeam, summarize } from './scoring'
+import { DEFAULT_SETTINGS, dimScores, hasRecord, overallScore, rateTeam, summarize } from './scoring'
 import { decodeCsv, parseCsv, templateCsv, toCsv } from './csv'
 import { draftNotes } from './insights'
 import { cardFilename, uniqueName } from './export'
 import { sampleState } from './sample'
 import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitize, toBackup } from './storage'
-import { buildView, enoughData, nameConflicts, rateSeason } from './season'
+import { buildView, enoughData, nameConflicts, newestFirst, rateSeason } from './season'
 import { LAYOUTS, countIgnored, countTally, detectLayout, isBent, outlineToStroke } from './tally'
 import type { SetTable, Stroke } from './tally'
 import { mergeSheets, parseSheets, toBase64 } from './sheetStore'
 import { cleanCondition, conditionHint, conditionText } from './condition'
+import { digest, lastBackup, markBackedUp, markChanged, markRestored, pendingBackup } from './backup'
+import { careerCsv } from './career'
+import { canMerge, emptyRoster, identify, repeatedNames, rosterList } from './roster'
+import { groupBySemester, semesterOf } from './semester'
 import { boxScore, isFew, percent, rankBy } from './boxscore'
 import { emptyStats } from './types'
 import type { Game, PlayerData, Stats, Store } from './types'
@@ -108,7 +112,7 @@ describe('接發與防守到位率', () => {
     id: date, match: { team: 'A', opponent: 'B', date, sets: 1 }, players: people(...stats),
   })
   const season = (...games: Game[]) =>
-    rateSeason({ games, currentId: games[0].id, settings: S, season: { notes: {}, starters: null } })
+    rateSeason({ games, currentId: games[0].id, settings: S, season: { notes: {}, starters: null }, roster: emptyRoster() })
 
   it('依比率計分，隊友有記到位時全隊都用新公式', () => {
     const { rated } = rateTeam(people({ receiveGood: 27, receiveError: 3 }, { receiveError: 3 }, { receiveOff: 4 }), S)
@@ -262,6 +266,44 @@ describe('比賽紀錄', () => {
       getItem: (k: string) => mem.get(k) ?? null,
       setItem: (k: string, v: string) => void mem.set(k, v),
     })
+    vi.stubGlobal('window', new EventTarget())
+  })
+  it('備份提醒：只算有數據又沒備份的比賽，改過就再提醒', () => {
+    const s = loadStore()
+    expect(pendingBackup(s)).toEqual({ games: 0, season: false }) // 內建範例
+    s.games[0].players[0].stats.foul++
+    s.games.push(nextGame(s.games[0])) // 還沒有數據
+    expect(pendingBackup(s).games).toBe(1)
+    expect(lastBackup()).toBeUndefined()
+    markBackedUp(s)
+    expect(pendingBackup(s).games).toBe(0)
+    expect(lastBackup()).toBeTruthy()
+    // 重新載入後鍵的順序不同，沒改過就不提醒
+    expect(pendingBackup(parseBackup(toBackup(s))!).games).toBe(0)
+    markChanged(s.games[0].id) // 新增記分表原檔
+    expect(pendingBackup(s).games).toBe(1)
+    markRestored(s.games)
+    expect(pendingBackup(s).games).toBe(0)
+    s.games[1].players[0].stats.setGood = 1
+    s.season.notes = { k: { strength: '整季' } }
+    expect(pendingBackup(s)).toEqual({ games: 1, season: true })
+    markBackedUp(s)
+    expect(pendingBackup(removeGame(s, s.games[1].id))).toEqual({ games: 0, season: false })
+    expect(digest({ a: 1, b: { c: 0 } })).toBe(digest({ b: {}, a: 1, d: undefined }))
+    expect(digest({ a: 1 })).not.toBe(digest({ a: 2 }))
+  })
+  it('依日期分學期，上下學期屬於同一學年度', () => {
+    const label = (d: string) => semesterOf(d).label
+    expect(['2026-09-01', '2026-12-31', '2027-02-01', '2027-06-30'].map(label)).toEqual([
+      '115 學年度 上學期', '115 學年度 上學期', '115 學年度 下學期', '115 學年度 下學期',
+    ])
+    expect(['2027-01-10', '2027-07-01', '2027-08-31', '2027-09-01'].map(label)).toEqual([
+      '115 學年度 寒假', '115 學年度 暑假', '115 學年度 暑假', '116 學年度 上學期',
+    ])
+    expect(semesterOf('2026-02-28')).toMatchObject({ label: '114 學年度 下學期', period: '2026 年 2～6 月' })
+    expect(label('')).toBe('未填日期')
+    const groups = groupBySemester(['2026-12-20', '2026-10-01', '2026-03-01', ''], (d) => d)
+    expect(groups.map((g) => [g.semester.key, g.items.length])).toEqual([['115-上學期', 2], ['114-下學期', 1], ['none', 1]])
   })
   it('舊版單場資料會轉成第一場，且原資料保留', () => {
     const old = sampleState()
@@ -325,6 +367,7 @@ describe('所有比賽', () => {
     currentId: games[0].id,
     settings: DEFAULT_SETTINGS,
     season: { notes: {}, starters: null },
+    roster: emptyRoster(),
   })
 
   it('能力分數以每局平均計算，不會因場次累積頂到 100', () => {
@@ -414,6 +457,86 @@ describe('所有比賽', () => {
     ])
     expect(players.map((l) => isFew(l.attackRate))).toEqual([true, false, false, true, false])
     expect(rankBy(players, (l) => l.errorTotal).map((x) => x.rank)).toEqual([1, 1, 1, 1, 1])
+  })
+  describe('球員名單', () => {
+    // 王小美換過背號；學妹接了 #12；小美是王小美的另一種寫法
+    const p = (number: string, name: string, stats: Partial<Stats> = { foul: 1 }) => ({
+      ...game('x', stats).players[0], id: `${number}${name}`, number, name,
+    })
+    const day = (date: string, ...players: Game['players']): Game => ({ ...game(date, {}), players })
+    const make3 = () =>
+      store(
+        day('2026-03-01', p('12', '小美'), p('5', '學姊', { attackPoint: 9 })),
+        day('2026-05-01', p('12', '王小美', { attackPoint: 2 }), p('5', '學姊')),
+        day('2026-10-01', p('7', '王小美', { attackPoint: 4 }), p('12', '學妹')),
+      )
+    const keys = (s: Store) => Object.fromEntries(rosterList(newestFirst(s.games), s.roster, hasRecord).map((r) => [r.name, r]))
+
+    it('換背號仍是同一人，接用舊背號的學妹不會混在一起', () => {
+      const s = make3()
+      const list = keys(s)
+      expect(list['王小美']).toMatchObject({ number: '7', oldNumbers: ['12'] })
+      expect(list['王小美'].games).toHaveLength(2)
+      expect(list['學妹'].games).toHaveLength(1)
+      const r = rateSeason(s).rated.find((x) => x.player.name === '王小美')!
+      expect([r.player.number, r.player.stats.attackPoint, r.history!.length]).toEqual(['7', 6, 2])
+    })
+    it('畢業後不列入所有比賽與新名單，單場不變；可改回或包含', () => {
+      const s = make3()
+      const before = buildView(s, 'all').rating.rated.length
+      s.roster.graduated = [keys(s)['學姊'].key]
+      const names = (v: ReturnType<typeof buildView>) => v.rating.rated.map((r) => r.player.name)
+      expect(names(buildView(s, 'all'))).not.toContain('學姊')
+      expect(names(buildView(s, 'all', true))).toHaveLength(before)
+      const stats = (v: ReturnType<typeof buildView>) => boxScore(v.games, v.identity, v.includes).team.attack
+      expect([stats(buildView(s, 'all')), stats(buildView(s, 'all', true))]).toEqual([6, 15])
+      expect(names(buildView({ ...s, currentId: '2026-03-01' }, 'game'))).toContain('學姊')
+      // 從舊比賽開新比賽：畢業生不帶入，背號用最近的
+      const next = nextGame(s.games[1], rosterList(newestFirst(s.games), s.roster, hasRecord), identify(s.games, s.roster))
+      expect(next.players.map((x) => [x.number, x.name])).toEqual([['7', '王小美']])
+      expect(parseBackup(toBackup(s))).toEqual(s)
+    })
+    it('合併不同寫法，可再分開；同一場出現的兩人不能合併', () => {
+      const s = make3()
+      const list = keys(s)
+      expect(canMerge(list['小美'], list['王小美'])).toBe(true)
+      expect(canMerge(list['學妹'], list['王小美'])).toBe(false)
+      s.roster.merged = { [list['小美'].key]: list['王小美'].key }
+      const one = keys(s)['王小美']
+      expect(one.games).toHaveLength(3)
+      expect(one.aliases.map((a) => a.label)).toEqual(['#12 小美'])
+      expect(rateSeason(s).rated.map((r) => r.player.name).sort()).toEqual(['學妹', '學姊', '王小美'].sort())
+      s.roster.merged = { a: 'b', b: 'a' } // 循環不會卡住
+      expect(keys(s)['小美'].games).toHaveLength(1)
+    })
+    it('同一場同名同姓改用背號分辨；沒有姓名時用背號', () => {
+      const s = store(day('2026-01-01', p('1', '陳'), p('2', '陳'), p('3', '')), day('2026-01-02', p('1', '陳'), p('3', '')))
+      expect([...repeatedNames(s.games)]).toEqual(['陳'])
+      expect(rosterList(newestFirst(s.games), s.roster, hasRecord).map((r) => [r.number, r.games.length])).toEqual([['1', 2], ['2', 1], ['3', 2]])
+    })
+    it('舊版以背號＋姓名保存的評語與先發會轉換；還原備份不蓋掉這台的標記', () => {
+      const s = make3()
+      const raw = { ...s, roster: undefined, season: { notes: { '12\u0000王小美': { strength: '好' } }, starters: ['12\u0000王小美', '7\u0000王小美'] } }
+      const read = parseBackup(JSON.stringify({ app: 'volleyball-stats-card', ...raw }))!
+      const key = keys(s)['王小美'].key
+      expect(read.season).toEqual({ notes: { [key]: { strength: '好' } }, starters: [key] })
+      expect(rateSeason(read).rated.find((r) => r.player.name === '王小美')!.player.notes).toEqual({ strength: '好' })
+      const old = make3()
+      old.roster.graduated = [key]
+      expect(mergeBackup(s, old).roster.graduated).toEqual([])
+      expect(mergeBackup(store(day('2025-01-01', p('9', '別人'))), old).roster.graduated).toEqual([key])
+    })
+    it('生涯紀錄由舊到新，不含當天狀態', () => {
+      const s = make3()
+      s.games[2].players[0].condition = { level: 'bad', parts: ['arm'] }
+      const v = buildView(s, 'all', true)
+      const r = v.rating.rated.find((x) => x.player.name === '王小美')!
+      const lines = careerCsv(r, keys(s)['王小美'].key, v.identity).trim().split('\r\n')
+      expect(lines).toHaveLength(3)
+      expect(lines[1]).toContain('2026-05-01,B,114 學年度 下學期,12')
+      expect(lines[2]).toContain('2026-10-01,B,115 學年度 上學期,7')
+      expect(lines.join()).not.toMatch(/不舒服|狀態/)
+    })
   })
   it('上場局數隨備份保存，開新比賽清空，不超過該場局數', () => {
     const s = store(game('2026-01-01', { foul: 1 }))

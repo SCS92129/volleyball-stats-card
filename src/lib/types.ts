@@ -92,9 +92,17 @@ export interface Store {
   currentId: string
   settings: Settings
   season: Season
+  roster: Roster
 }
 
-/** 「所有比賽」專用的評語與先發，以背號＋姓名為鍵，不影響各場內容 */
+/** 球員名單的標記；鍵由 roster.ts 的 identify 產生 */
+export interface Roster {
+  graduated: string[]
+  /** 被合併的鍵 → 合併對象的鍵 */
+  merged: Record<string, string>
+}
+
+/** 「所有比賽」專用的評語與先發，以球員的鍵（見 roster.ts）為鍵，不影響各場內容 */
 export interface Season {
   notes: Record<string, Partial<Notes>>
   /** null 表示自動選出賽最多的 6 位 */

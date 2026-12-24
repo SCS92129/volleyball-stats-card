@@ -38,7 +38,7 @@ function Cell({ column: { key, value, counts: show }, line }: { column: Column; 
 }
 
 export default function StatsTab({ view }: { view: View }) {
-  const { players, team } = boxScore(view.games)
+  const { players, team } = boxScore(view.games, view.identity, view.includes)
   const all = view.scope === 'all'
   const share = (n: number, total: number) => percent(total ? { hit: n, of: total } : null)
   return (

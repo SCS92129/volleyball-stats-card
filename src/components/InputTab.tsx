@@ -6,6 +6,7 @@ import type { CsvResult } from '../lib/csv'
 import { attackShort, hasRecord, setsPlayed } from '../lib/scoring'
 import { MAX_STARTERS, newPlayer } from '../lib/storage'
 import { sampleState } from '../lib/sample'
+import { repeatedNames } from '../lib/roster'
 import { LEVELS, PARTS } from '../lib/condition'
 import type { Level } from '../lib/condition'
 import SheetSection from './SheetSection'
@@ -104,6 +105,9 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
     if (p.number && seen.has(p.number)) duplicated.add(p.number)
     seen.add(p.number)
   }
+
+  const sameName = [...repeatedNames([{ players }])]
+  const unnamed = players.filter((p) => !p.name.trim() && hasRecord(p))
 
   return (
     <div className="space-y-5">
@@ -395,6 +399,16 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
           <p className="px-5 pt-3 text-sm text-amber-800">
             攻擊次數比「得分＋失分」少，請核對是否漏記：
             {players.filter((p) => attackShort(p.stats)).map((p) => `#${p.number || '－'} ${p.name}`).join('、')}
+          </p>
+        )}
+        {sameName.length > 0 && (
+          <p className="px-5 pt-3 text-sm text-red-700">
+            有兩位球員的姓名相同：{sameName.join('、')}。如果是不同人，請在姓名後加註，例如「王小美A」，換背號後才認得出來。
+          </p>
+        )}
+        {unnamed.length > 0 && (
+          <p className="px-5 pt-3 text-sm text-amber-800">
+            還沒填姓名：{unnamed.map((p) => `#${p.number || '－'}`).join('、')}。沒有姓名只能用背號認人，換背號或學妹接用時會混在一起。
           </p>
         )}
         {duplicated.size > 0 && (
