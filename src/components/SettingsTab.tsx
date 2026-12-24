@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { DIMENSIONS, POSITIONS } from '../lib/types'
 import type { AppState, Dim, Position, Settings } from '../lib/types'
-import { DEFAULT_SETTINGS, REF_SETS } from '../lib/scoring'
+import { DEFAULT_SETTINGS, PAR_EFFICIENCY, REF_SETS } from '../lib/scoring'
 import type { View } from '../lib/season'
 
 const FORMULA: Record<Dim, string> = {
@@ -75,7 +75,7 @@ export default function SettingsTab({ settings, view, setState }: Props) {
                 權重依位置分開設定，只影響綜合評分，0 代表不計入；基準分所有位置共用，會改變該項能力分數。
               </p>
               <p className="text-sm text-slate-600">
-                發球、攻擊、攔網的次數會先換算成每局平均 × {REF_SETS} 局，再套用下列公式。
+                發球、攔網，以及沒有攻擊次數的攻擊，會先換算成每局平均 × {REF_SETS} 局，再套用下列公式。
               </p>
             </div>
             <button className="btn" onClick={() => patch(() => structuredClone(DEFAULT_SETTINGS))}>
@@ -105,7 +105,9 @@ export default function SettingsTab({ settings, view, setState }: Props) {
                 <span className="text-sm text-slate-600">
                   {d.key === 'receive' || d.key === 'defense'
                     ? `（到位 × 100 ＋ 未到位 × ${settings.offCredit}）÷ 總次數；沒有到位紀錄的比賽：${settings.base[d.key]} － 失分 × 8 － 未到位 × 3`
-                    : `${settings.base[d.key]} ${FORMULA[d.key]}`}
+                    : d.key === 'attack'
+                      ? `${settings.base.attack - PAR_EFFICIENCY} ＋（得分 － 失分）÷ 攻擊次數 × 100；沒有攻擊次數的比賽：${settings.base.attack} ${FORMULA.attack}`
+                      : `${settings.base[d.key]} ${FORMULA[d.key]}`}
                 </span>
               </p>
               <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
@@ -140,7 +142,7 @@ export default function SettingsTab({ settings, view, setState }: Props) {
               <output className="w-10 text-right font-bold tabular-nums">{settings.offCredit}</output>
             </span>
             <span className="block text-sm text-slate-600">
-              到位算 100 分、失分算 0 分。有記到位的比賽中，完全沒有觸球的球員顯示「無紀錄」，該項不計入綜合評分與全隊平均。
+              到位算 100 分、失分算 0 分。有記攻擊次數或到位的比賽中，該項完全沒有紀錄的球員顯示「無紀錄」，該項不計入綜合評分與全隊平均。
             </span>
           </label>
           <p className="text-sm text-slate-600">各項分數限制在 20–100；犯規失分不列入任何分數。</p>

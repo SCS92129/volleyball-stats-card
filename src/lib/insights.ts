@@ -7,7 +7,7 @@ const LABEL = Object.fromEntries(DIMENSIONS.map((d) => [d.key, d.label])) as Rec
 /** 該項是否真的有場上紀錄；沒有紀錄的基準分不應被判讀為優勢或弱點 */
 const RECORDED: Record<Dim, (s: Stats) => boolean> = {
   serve: (s) => s.serveCount + s.servePoint + s.serveError > 0,
-  attack: (s) => s.attackPoint + s.attackError > 0,
+  attack: (s) => s.attackCount + s.attackPoint + s.attackError > 0,
   // 只記失誤的場次，0 次代表零失誤；有記到位卻沒有觸球的情況由 noTouch 排除
   receive: () => true,
   defense: () => true,
@@ -17,7 +17,7 @@ const RECORDED: Record<Dim, (s: Stats) => boolean> = {
 
 const FACT: Record<Dim, (s: Stats) => string> = {
   serve: (s) => `發球 ${s.serveCount} 顆，得 ${s.servePoint} 失 ${s.serveError}`,
-  attack: (s) => `攻擊得 ${s.attackPoint} 失 ${s.attackError}`,
+  attack: (s) => `攻擊${s.attackCount ? ` ${s.attackCount} 次，` : ''}得 ${s.attackPoint} 失 ${s.attackError}`,
   receive: (s) =>
     s.receiveGood
       ? `接發到位 ${s.receiveGood}、失分 ${s.receiveError}、未到位 ${s.receiveOff}`

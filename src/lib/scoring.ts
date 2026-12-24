@@ -1,6 +1,6 @@
 import { DIMENSIONS } from './types'
 import type { Condition } from './condition'
-import type { Dim, DimScores, Game, Player, PlayerData, Position, Settings } from './types'
+import type { Dim, DimScores, Game, Player, PlayerData, Position, Settings, Stats } from './types'
 
 const w = (serve: number, attack: number, receive: number, defense: number, block: number, set: number): DimScores => ({
   serve, attack, receive, defense, block, set,
@@ -31,60 +31,73 @@ export const hasSet = (p: PlayerData) => p.stats.setGood + p.stats.setBad > 0
 export const REF_SETS = 3
 export const setsPlayed = (p: PlayerData, matchSets: number) => Math.min(p.sets ?? matchSets, matchSets)
 
-/** 有記錄「到位」、可以計算到位率的項目 */
-export type PassDim = 'receive' | 'defense'
-export const PASS_DIMS: PassDim[] = ['receive', 'defense']
-export type Tracked = Record<PassDim, boolean>
+/** 有記錄總次數時，改用比率計分的項目：攻擊效率、接發與防守的到位率 */
+export type RateDim = 'attack' | 'receive' | 'defense'
+export const RATE_DIMS: RateDim[] = ['attack', 'receive', 'defense']
+export type Tracked = Record<RateDim, boolean>
 /** 該項沒有觸球紀錄時顯示的中性分數，不列入綜合評分與全隊平均 */
 export const NO_TOUCH_SCORE = 60
 
-/** v2 記分表沒有「到位」欄：整場都沒有到位紀錄時，沿用只扣失誤的舊公式 */
+/** 較早的記分表沒有「攻擊次數」或「到位」欄：整場都沒有紀錄時，沿用只看得失分的公式 */
 export const trackedIn = (players: PlayerData[]): Tracked => ({
+  attack: players.some((p) => p.stats.attackCount > 0),
   receive: players.some((p) => p.stats.receiveGood > 0),
   defense: players.some((p) => p.stats.defenseGood > 0),
 })
 
-export const touches = ({ stats: s }: PlayerData, d: PassDim) =>
-  d === 'receive' ? s.receiveGood + s.receiveOff + s.receiveError : s.defenseGood + s.defenseOff + s.defenseError
+export const touches = ({ stats: s }: PlayerData, d: RateDim) =>
+  d === 'attack'
+    ? Math.max(s.attackCount, s.attackPoint + s.attackError) // 漏記次數時至少等於得失分合計
+    : d === 'receive'
+      ? s.receiveGood + s.receiveOff + s.receiveError
+      : s.defenseGood + s.defenseOff + s.defenseError
+/** 攻擊次數應包含得分與失分的球 */
+export const attackShort = (s: Stats) => s.attackCount < s.attackPoint + s.attackError
 
 export const noTouchDims = (p: PlayerData, tracked: Tracked): Dim[] =>
-  PASS_DIMS.filter((d) => tracked[d] && !touches(p, d))
+  RATE_DIMS.filter((d) => tracked[d] && !touches(p, d))
 
 /** 次數或上場局數太少時分數容易極端，標示僅供參考 */
 export const FEW = 5
 export const FEW_SETS = 2
-export const FEW_NOTE = `接發、防守、舉球不到 ${FEW} 次，或發球、攻擊、攔網上場不到 ${FEW_SETS} 局`
+export const FEW_NOTE = `接發、防守、舉球或有記次數的攻擊不到 ${FEW} 次，或發球、攔網與沒記次數的攻擊上場不到 ${FEW_SETS} 局`
 /** 沒有到位紀錄的場次只記失誤，無從得知總次數，因此不標示 */
 export const fewDims = (p: PlayerData, tracked: Tracked, sets = REF_SETS): Dim[] => {
   const s = p.stats
   const few = (n: number) => n > 0 && n < FEW
-  const out: Dim[] = PASS_DIMS.filter((d) => tracked[d] && few(touches(p, d)))
+  const out: Dim[] = RATE_DIMS.filter((d) => tracked[d] && few(touches(p, d)))
   if (few(s.setGood + s.setBad)) out.push('set')
   if (sets < FEW_SETS) {
     if (s.serveCount + s.servePoint + s.serveError) out.push('serve')
-    if (s.attackPoint + s.attackError) out.push('attack')
+    if (!tracked.attack && s.attackPoint + s.attackError) out.push('attack')
     if (s.blockPoint + s.blockError) out.push('block')
   }
   return out
 }
 
-/** 到位 100、未到位折算、失分 0 的平均；尚未取整 */
-export function passRate(p: PlayerData, d: PassDim, offCredit: number): number {
-  const [good, off] =
-    d === 'receive' ? [p.stats.receiveGood, p.stats.receiveOff] : [p.stats.defenseGood, p.stats.defenseOff]
-  return (good * 100 + off * offCredit) / touches(p, d)
+/** 攻擊效率 15% 相當於基準分，每差 1% 差 1 分 */
+export const PAR_EFFICIENCY = 15
+
+/** 接發、防守：到位 100、未到位折算、失分 0 的平均。攻擊：由（得分－失分）÷ 次數換算。尚未取整 */
+export function rateScore(p: PlayerData, d: RateDim, { base, offCredit }: Settings): number {
+  const s = p.stats
+  const n = touches(p, d)
+  if (d === 'attack') return base.attack - PAR_EFFICIENCY + ((s.attackPoint - s.attackError) / n) * 100
+  const [good, off] = d === 'receive' ? [s.receiveGood, s.receiveOff] : [s.defenseGood, s.defenseOff]
+  return (good * 100 + off * offCredit) / n
 }
 
-export function dimScores(p: PlayerData, { base, offCredit }: Settings, tracked = trackedIn([p]), sets = REF_SETS): DimScores {
+export function dimScores(p: PlayerData, settings: Settings, tracked = trackedIn([p]), sets = REF_SETS): DimScores {
+  const { base } = settings
   const s = p.stats
   const k = REF_SETS / Math.max(1, sets)
-  const pass = (d: PassDim, legacy: number) =>
-    !tracked[d] ? legacy : touches(p, d) ? passRate(p, d, offCredit) : NO_TOUCH_SCORE
+  const rated = (d: RateDim, legacy: number) =>
+    !tracked[d] ? legacy : touches(p, d) ? rateScore(p, d, settings) : NO_TOUCH_SCORE
   return {
     serve: clamp(base.serve + (s.servePoint * 6 - s.serveError * 8) * k + Math.min(s.serveCount * 0.5 * k, 10)),
-    attack: clamp(base.attack + (s.attackPoint * 4 - s.attackError * 6) * k),
-    receive: clamp(pass('receive', base.receive - s.receiveError * 8 - s.receiveOff * 3)),
-    defense: clamp(pass('defense', base.defense - s.defenseError * 8 - s.defenseOff * 3)),
+    attack: clamp(rated('attack', base.attack + (s.attackPoint * 4 - s.attackError * 6) * k)),
+    receive: clamp(rated('receive', base.receive - s.receiveError * 8 - s.receiveOff * 3)),
+    defense: clamp(rated('defense', base.defense - s.defenseError * 8 - s.defenseOff * 3)),
     block: clamp(base.block + (s.blockPoint * 8 - s.blockError * 6) * k),
     set: clamp(hasSet(p) ? (s.setGood / (s.setGood + s.setBad)) * 100 : base.set),
   }
@@ -126,9 +139,9 @@ export interface Rated {
   weightless: Dim[]
   /** 上場局數合計 */
   sets: number
-  /** 有到位紀錄、改用到位率的項目 */
+  /** 有總次數紀錄、改用比率計分的項目 */
   tracked: Tracked
-  /** 沒有觸球紀錄的接發或防守 */
+  /** 有記總次數、但這位球員沒有紀錄的項目 */
   noTouch: Dim[]
   /** 次數少、分數僅供參考的項目 */
   few: Dim[]
@@ -153,7 +166,7 @@ export function rateTeam(players: Player[], settings: Settings, matchSets = REF_
 export const weightlessDims = (p: PlayerData, settings: Settings) =>
   DIMENSIONS.map((d) => d.key).filter((d) => settings.weights[p.position][d] === 0)
 
-/** tracked 取自整場比賽：隊友有到位紀錄，就代表這場有在記 */
+/** tracked 取自整場比賽：隊友有紀錄，就代表這場有在記 */
 export function ratePlayer(p: PlayerData, settings: Settings, tracked: Tracked, matchSets = REF_SETS) {
   const sets = setsPlayed(p, matchSets)
   const noTouch = noTouchDims(p, tracked)

@@ -6,55 +6,95 @@ export type Stroke = [number, number][]
 
 /** 欄位邊界（背號＋各數據欄，單位為 A4 橫式的 PDF 點）與對應的數據 */
 export interface Layout {
+  /** 顯示給使用者的名稱 */
+  name: string
   cols: number[]
   fields: StatKey[]
 }
 const KEYS = STAT_FIELDS.map((f) => f.key)
+/** 「攻擊次數」加入前的欄位 */
+const OLD_KEYS = KEYS.filter((k) => k !== 'attackCount')
+const PASSING: StatKey[] = [
+  'receiveGood', 'receiveError', 'receiveOff', 'defenseGood', 'defenseError', 'defenseOff', 'setGood', 'setBad',
+]
 export const LAYOUTS = {
   /** 接發、防守沒有「到位」欄 */
   v2: {
+    name: '舊版記分表',
     cols: [
       27.1, 69.8, 111.1, 152.4, 193.2, 240.2, 286.6, 333.6, 380.2, 427.2, 473.8, 520.6, 567.1, 614.2, 660.7, 707.3,
     ],
-    fields: KEYS.filter((k) => k !== 'receiveGood' && k !== 'defenseGood'),
+    fields: OLD_KEYS.filter((k) => k !== 'receiveGood' && k !== 'defenseGood'),
   },
   /** 接發、防守依序為失分、未到位、到位 */
   v3: {
+    name: '舊版記分表',
     cols: [
       27.7, 65.7, 105.4, 145.1, 184.8, 224.4, 264.1, 303.8, 343.5, 398.5, 438.2, 477.9, 532.9, 572.6, 612.2, 667.2,
       722.2, 761.9,
     ],
     fields: [
-      ...KEYS.slice(0, 5),
+      ...OLD_KEYS.slice(0, 5),
       'receiveError', 'receiveOff', 'receiveGood', 'defenseError', 'defenseOff', 'defenseGood',
-      ...KEYS.slice(11),
+      ...OLD_KEYS.slice(11),
     ],
   },
-  /** public/score-sheet.pdf：接發、防守依序為到位、失分、未到位 */
+  /** 接發、防守依序為到位、失分、未到位；沒有攻擊次數 */
   v4: {
+    name: '舊版記分表',
     cols: [
       27.7, 65.7, 105.4, 145.1, 184.8, 224.4, 264.1, 319.1, 358.8, 398.5, 453.5, 493.2, 532.9, 572.6, 612.2, 667.2,
       722.2, 761.9,
     ],
+    fields: OLD_KEYS,
+  },
+  /** public/score-sheet.pdf */
+  all: {
+    name: '整合版',
+    cols: [
+      27.7, 65.7, 103.3, 141.0, 178.6, 228.6, 266.2, 303.9, 353.9, 391.5, 429.1, 479.1, 516.8, 554.4, 582.4, 610.4,
+      660.4, 710.4, 748.0,
+    ],
     fields: KEYS,
+  },
+  /** public/score-sheet-a.pdf */
+  a: {
+    name: 'A 進攻',
+    cols: [27.7, 65.7, 160.7, 227.5, 294.2, 389.2, 484.2, 551.0, 617.8, 684.5, 751.3],
+    fields: KEYS.filter((k) => !PASSING.includes(k)),
+  },
+  /** public/score-sheet-b.pdf */
+  b: {
+    name: 'B 防守與舉球',
+    cols: [27.7, 65.7, 170.7, 253.1, 335.5, 440.5, 522.9, 605.3, 710.3, 815.3],
+    fields: PASSING,
   },
 } satisfies Record<string, Layout>
 
 /**
  * v3、v4 每局有 3 個單獨的「到位」（接發、防守、舉球），v2 只有舉球 1 個；以「沒到位」的數量為局數基準。
  * v3 與 v4 的字樣相同、只有順序不同，而文字在 PDF 內的先後不一定等於畫面順序，因此看「未到位」印在哪一欄。
- * xs 為 text 每個字元的水平位置（A4 橫式的 PDF 點）。
+ * xs 為 text 每個字元的水平位置（A4 橫式的 PDF 點）。無法支援的草稿版回傳 null。
  */
-export function detectLayout(text: string, xs: number[]): Layout {
+export function detectLayout(text: string, xs: number[]): Layout | null {
   const t = text.replace(/\s/g, '')
+  const fieldAt = ({ cols, fields }: Layout, x: number) => fields[cols.findIndex((c, i) => x >= c && x < cols[i + 1]) - 1]
+  if (t.includes('攻擊次數')) {
+    const layout = t.includes('接發') ? LAYOUTS.all : LAYOUTS.a
+    // 定稿前的草稿把「攻擊次數」放在右邊，硬讀會把得分、失分對錯欄
+    const placed = [...text.matchAll(/攻\s*擊\s*次\s*數/g)].some((m) => fieldAt(layout, xs[m.index]) === 'attackCount')
+    return placed ? layout : null
+  }
+  if (t.includes('未得分')) return null // 同為草稿
+  if (t.includes('接發') && !t.includes('顆數')) return LAYOUTS.b
   const count = (word: string) => t.split(word).length - 1
   const sets = count('沒到位')
   const good = count('到位') - count('未到位') - sets
   if (!sets || good < sets * 2) return LAYOUTS.v2
   const marks = [...text.matchAll(/未\s*到\s*位/g)].map((m) => xs[m.index])
-  const hits = ({ cols, fields }: Layout) =>
+  const hits = (layout: Layout) =>
     marks.filter((x) => {
-      const field = fields[cols.findIndex((c, i) => x >= c && x < cols[i + 1]) - 1]
+      const field = fieldAt(layout, x)
       return field === 'receiveOff' || field === 'defenseOff'
     }).length
   return hits(LAYOUTS.v3) > hits(LAYOUTS.v4) ? LAYOUTS.v3 : LAYOUTS.v4

@@ -31,11 +31,54 @@ async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBReq
   }
 }
 
-export const saveSheet = (gameId: string, file: SheetFile) => run('readwrite', (s) => s.put(file, gameId))
-export const loadSheet = (gameId: string) =>
-  run<SheetFile | undefined>('readonly', (s) => s.get(gameId) as IDBRequest<SheetFile | undefined>)
-export const deleteSheet = (gameId: string) => run('readwrite', (s) => s.delete(gameId))
-export const sheetIds = async () => (await run('readonly', (s) => s.getAllKeys())).map(String)
+type Stored = SheetFile | SheetFile[] | undefined
+/** 早期一場只存一份，直接放檔案本身；現在一律視為清單 */
+const asList = (v: Stored): SheetFile[] => (!v ? [] : Array.isArray(v) ? v : [v])
+
+const sameData = (a: ArrayBuffer, b: ArrayBuffer) => {
+  if (a.byteLength !== b.byteLength) return false
+  const [x, y] = [new Uint8Array(a), new Uint8Array(b)]
+  return x.every((v, i) => v === y[i])
+}
+/** 加入新檔案；內容完全相同的不重複保存，其餘一律保留 */
+export const mergeSheets = (saved: SheetFile[], added: SheetFile[]): SheetFile[] =>
+  added.reduce((list, f) => (list.some((x) => sameData(x.data, f.data)) ? list : [...list, f]), saved)
+
+/** 讀取與寫回在同一個交易內完成，避免同時加入時互相蓋掉 */
+async function update(gameId: string, f: (files: SheetFile[]) => SheetFile[]): Promise<SheetFile[]> {
+  const db = await open()
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite')
+      const store = tx.objectStore(STORE)
+      let next: SheetFile[] = []
+      const req = store.get(gameId)
+      req.onsuccess = () => {
+        next = f(asList(req.result as Stored))
+        if (next.length) store.put(next, gameId)
+        else store.delete(gameId)
+      }
+      tx.oncomplete = () => resolve(next)
+      tx.onerror = tx.onabort = () => reject(tx.error ?? req.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
+export const addSheets = (gameId: string, files: SheetFile[]) => update(gameId, (saved) => mergeSheets(saved, files))
+export const removeSheet = (gameId: string, file: SheetFile) =>
+  update(gameId, (saved) => saved.filter((x) => !sameData(x.data, file.data)))
+export const loadSheets = async (gameId: string) =>
+  asList(await run<Stored>('readonly', (s) => s.get(gameId) as IDBRequest<Stored>))
+export const deleteSheets = (gameId: string) => run('readwrite', (s) => s.delete(gameId))
+const sheetIds = async () => (await run('readonly', (s) => s.getAllKeys())).map(String)
+/** 各場保存的檔名 */
+export const sheetNames = async (): Promise<Record<string, string[]>> => {
+  const out: Record<string, string[]> = {}
+  for (const id of await sheetIds()) out[id] = (await loadSheets(id)).map((f) => f.name)
+  return out
+}
 
 export function openSheet(file: SheetFile) {
   const url = URL.createObjectURL(new Blob([file.data], { type: file.type }))
@@ -44,7 +87,13 @@ export function openSheet(file: SheetFile) {
 }
 
 // 備份用：JSON 只能放文字，檔案轉成 base64
-export type SheetBackup = Record<string, { name: string; type: string; base64: string }>
+interface Encoded {
+  name: string
+  type: string
+  base64: string
+}
+/** 較早的備份每場只有一份，直接放檔案本身 */
+export type SheetBackup = Record<string, Encoded | Encoded[]>
 
 export function toBase64(data: ArrayBuffer): string {
   const bytes = new Uint8Array(data)
@@ -57,23 +106,27 @@ export const fromBase64 = (s: string): ArrayBuffer => Uint8Array.from(atob(s), (
 export async function exportSheets(gameIds: string[]): Promise<SheetBackup> {
   const out: SheetBackup = {}
   for (const id of gameIds) {
-    const f = await loadSheet(id)
-    if (f) out[id] = { name: f.name, type: f.type, base64: toBase64(f.data) }
+    const files = await loadSheets(id)
+    if (files.length) out[id] = files.map((f) => ({ name: f.name, type: f.type, base64: toBase64(f.data) }))
   }
   return out
 }
 
 /** 讀出備份檔中的記分表；較早的備份沒有這一項 */
-export function parseSheets(text: string): [string, SheetFile][] {
+export function parseSheets(text: string): [string, SheetFile[]][] {
   const raw = JSON.parse(text.replace(/^\uFEFF/, ''))?.sheets ?? {}
-  const out: [string, SheetFile][] = []
-  for (const [id, f] of Object.entries<any>(raw)) {
-    if (typeof f?.base64 !== 'string' || !SHEET_TYPES.includes(f.type)) continue
-    try {
-      out.push([id, { name: String(f.name ?? '記分表'), type: f.type, data: fromBase64(f.base64) }])
-    } catch {
-      // 單一檔案損毀時略過，其他照常還原
+  const out: [string, SheetFile[]][] = []
+  for (const [id, value] of Object.entries<any>(raw)) {
+    const files: SheetFile[] = []
+    for (const f of Array.isArray(value) ? value : [value]) {
+      if (typeof f?.base64 !== 'string' || !SHEET_TYPES.includes(f.type)) continue
+      try {
+        files.push({ name: String(f.name ?? '記分表'), type: f.type, data: fromBase64(f.base64) })
+      } catch {
+        // 單一檔案損毀時略過，其他照常還原
+      }
     }
+    if (files.length) out.push([id, files])
   }
   return out
 }

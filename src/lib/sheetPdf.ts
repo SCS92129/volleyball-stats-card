@@ -65,6 +65,8 @@ async function readStrokes(page: PDFPageProxy, OPS: Pdfjs['OPS']): Promise<Strok
   return strokes
 }
 
+export class SheetError extends Error {}
+
 async function findTables(page: PDFPageProxy, pageNumber: number): Promise<SetTable[]> {
   const scale = page.getViewport({ scale: 1 }).width / PAGE_WIDTH
   const { items } = await page.getTextContent()
@@ -83,7 +85,11 @@ async function findTables(page: PDFPageProxy, pageNumber: number): Promise<SetTa
     }
   }
   const layout = detectLayout(text, xs)
-  return [...text.matchAll(/第\s*([一二三四五])\s*局/g)].map((m) => ({
+  const titles = [...text.matchAll(/第\s*([一二三四五])\s*局/g)]
+  if (!titles.length) return []
+  if (!layout)
+    throw new SheetError('這份是定稿前的草稿版記分表，欄位順序和現在不同，無法自動讀取。請手動輸入，之後改用網站下載的空白表。')
+  return titles.map((m) => ({
     set: '一二三四五'.indexOf(m[1]) + 1,
     page: pageNumber,
     titleY: heights[m.index],
@@ -96,8 +102,6 @@ export interface SheetReading {
   /** 每列附上原圖裁切，供核對 */
   rows: (TallyRow & { image: string })[]
 }
-
-export class SheetError extends Error {}
 
 export async function readSheet(data: ArrayBuffer): Promise<SheetReading> {
   // 函式庫較大，用到時才下載；legacy 版支援較舊的 Safari

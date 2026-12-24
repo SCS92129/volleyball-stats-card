@@ -3,7 +3,7 @@ import type { Store } from '../lib/types'
 import { rateTeam } from '../lib/scoring'
 import { mergeBackup, parseBackup, removeGame, toBackup, today } from '../lib/storage'
 import { download } from '../lib/export'
-import { deleteSheet, exportSheets, loadSheet, openSheet, parseSheets, saveSheet, sheetIds } from '../lib/sheetStore'
+import { addSheets, deleteSheets, exportSheets, loadSheets, openSheet, parseSheets, sheetNames } from '../lib/sheetStore'
 
 interface Props {
   store: Store
@@ -14,8 +14,8 @@ interface Props {
 export default function HistoryTab({ store, setStore, onNewGame }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState('')
-  const [withSheet, setWithSheet] = useState<string[]>([])
-  const refreshSheets = () => sheetIds().then(setWithSheet, () => setWithSheet([]))
+  const [withSheet, setWithSheet] = useState<Record<string, string[]>>({})
+  const refreshSheets = () => sheetNames().then(setWithSheet, () => setWithSheet({}))
   useEffect(() => void refreshSheets(), [])
 
   const backup = async () => {
@@ -28,9 +28,9 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
     }
     download(toBackup(store, sheets), `比賽紀錄備份_${today()}.json`, 'application/json')
   }
-  const showSheet = async (id: string) => {
+  const showSheet = async (id: string, index: number) => {
     try {
-      const file = await loadSheet(id)
+      const file = (await loadSheets(id))[index]
       if (file) openSheet(file)
     } catch {
       setMessage('無法開啟這場的手寫記分表。')
@@ -58,11 +58,13 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
     setStore((s) => mergeBackup(s, backup))
     let failed = 0
     const sheets = parseSheets(text).filter(([id]) => backup.games.some((g) => g.id === id))
-    for (const [id, sheet] of sheets) await saveSheet(id, sheet).catch(() => failed++)
+    const total = sheets.reduce((n, [, files]) => n + files.length, 0)
+    // 這台裝置已有的原檔保留，只補上缺少的
+    for (const [id, files] of sheets) await addSheets(id, files).catch(() => (failed += files.length))
     await refreshSheets()
     setMessage(
       `已還原 ${backup.games.length} 場比賽（新增 ${backup.games.length - existing}、更新 ${existing}）` +
-        (sheets.length ? `，手寫記分表 ${sheets.length - failed} 份。` : '。') +
+        (sheets.length ? `，手寫記分表 ${total - failed} 份。` : '。') +
         (failed ? `有 ${failed} 份記分表無法保存，可能是瀏覽器空間不足。` : ''),
     )
   }
@@ -104,11 +106,17 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {withSheet.includes(game.id) && (
-                    <button className="btn" aria-label={`開啟 ${title} 的手寫記分表`} onClick={() => void showSheet(game.id)}>
-                      記分表
+                  {(withSheet[game.id] ?? []).map((name, i, all) => (
+                    <button
+                      key={i}
+                      className="btn"
+                      title={name}
+                      aria-label={`開啟 ${title} 的手寫記分表 ${name}`}
+                      onClick={() => void showSheet(game.id, i)}
+                    >
+                      記分表{all.length > 1 && ` ${i + 1}`}
                     </button>
-                  )}
+                  ))}
                   <button className="btn" aria-label={`開啟 ${title} 的數據`} onClick={() => open(game.id, 'input')}>
                     開啟
                   </button>
@@ -121,7 +129,7 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
                     onClick={() => {
                       if (window.confirm(`確定刪除「${title}」的全部數據、評語與手寫記分表？刪除後無法復原。`)) {
                         setStore((s) => removeGame(s, game.id))
-                        void deleteSheet(game.id).then(refreshSheets, () => {})
+                        void deleteSheets(game.id).then(refreshSheets, () => {})
                       }
                     }}
                   >

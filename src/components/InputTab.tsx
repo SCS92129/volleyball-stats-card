@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
-import { POSITIONS, STAT_FIELDS } from '../lib/types'
+import { POSITIONS, STAT_FIELDS, emptyStats } from '../lib/types'
 import type { AppState, Match, Player, PlayerData, Position } from '../lib/types'
 import { decodeCsv, parseCsv, playerKey, templateCsv, toCsv } from '../lib/csv'
 import type { CsvResult } from '../lib/csv'
-import { hasRecord, setsPlayed } from '../lib/scoring'
+import { attackShort, hasRecord, setsPlayed } from '../lib/scoring'
 import { MAX_STARTERS, newPlayer } from '../lib/storage'
 import { sampleState } from '../lib/sample'
 import { LEVELS, PARTS } from '../lib/condition'
@@ -78,16 +78,24 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
 
   const applySheet = ({ totals, sets }: SheetResult) =>
     setState((s) => {
+      let merged = false
       const players = s.players.map((p) => {
         const t = totals.find((x) => x.id === p.id)
-        return t ? { ...p, stats: t.stats, sets: t.playedSets } : p
+        if (!t) return p
+        // A、B 表各自只取代自己的欄位；另一張已填的數據保留
+        const rest = STAT_FIELDS.some((f) => !(f.key in t.stats) && p.stats[f.key] > 0)
+        merged ||= rest
+        const played = !rest ? t.playedSets : p.sets && Math.max(p.sets, t.playedSets ?? 0)
+        return { ...p, stats: { ...p.stats, ...t.stats }, sets: played }
       })
       let starters = players.filter((p) => p.starter).length
       for (const { id, number, name, stats, playedSets } of totals) {
         if (!s.players.some((p) => p.id === id))
-          players.push(newPlayer({ number, name, stats, sets: playedSets }, starters++ < MAX_STARTERS))
+          players.push(
+            newPlayer({ number, name, stats: { ...emptyStats(), ...stats }, sets: playedSets }, starters++ < MAX_STARTERS),
+          )
       }
-      return { ...s, match: { ...s.match, sets }, players }
+      return { ...s, match: { ...s.match, sets: merged ? Math.max(s.match.sets, sets) : sets }, players }
     })
 
   const seen = new Set<string>()
@@ -383,6 +391,12 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
           )}
         </div>
 
+        {players.some((p) => p.stats.attackCount > 0) && players.some((p) => attackShort(p.stats)) && (
+          <p className="px-5 pt-3 text-sm text-amber-800">
+            攻擊次數比「得分＋失分」少，請核對是否漏記：
+            {players.filter((p) => attackShort(p.stats)).map((p) => `#${p.number || '－'} ${p.name}`).join('、')}
+          </p>
+        )}
         {duplicated.size > 0 && (
           <p className="px-5 pt-3 text-sm text-red-700">背號重複：{[...duplicated].map((n) => `#${n}`).join('、')}</p>
         )}

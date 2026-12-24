@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { STAT_FIELDS, emptyStats } from '../lib/types'
 import type { Player, StatKey, Stats } from '../lib/types'
-import { hasRecord } from '../lib/scoring'
 import { SheetError, readSheet } from '../lib/sheetPdf'
 import type { SheetReading } from '../lib/sheetPdf'
 import type { Layout } from '../lib/tally'
-import { SHEET_TYPES, deleteSheet, loadSheet, openSheet, saveSheet } from '../lib/sheetStore'
+import { SHEET_TYPES, addSheets, loadSheets, openSheet, removeSheet } from '../lib/sheetStore'
 import type { SheetFile } from '../lib/sheetStore'
 
 export interface SheetResult {
-  /** 既有球員以 id 對應；新球員的 id 不在名單內 */
-  totals: { id: string; number: string; name: string; stats: Stats; playedSets?: number }[]
+  /** 既有球員以 id 對應；新球員的 id 不在名單內。stats 只含讀到的那幾種表的欄位 */
+  totals: { id: string; number: string; name: string; stats: Partial<Stats>; playedSets?: number }[]
   sets: number
 }
 
@@ -20,10 +19,15 @@ interface Props {
   onApply: (r: SheetResult) => void
 }
 
-type Row = SheetReading['rows'][number] & { who: string }
+type Row = SheetReading['rows'][number] & { who: string; sheet: number; fileName: string }
 type Person = Pick<Player, 'id' | 'number' | 'name'>
 
 const SKIP = 'skip'
+const BLANKS = [
+  { path: 'score-sheet.pdf', label: '整合版', hint: '一位記錄員' },
+  { path: 'score-sheet-a.pdf', label: 'A 進攻', hint: '兩位記錄員' },
+  { path: 'score-sheet-b.pdf', label: 'B 防守與舉球', hint: '兩位記錄員' },
+]
 const SET_NAMES = ['一', '二', '三', '四', '五']
 // 與原圖欄寬成比例，輸入格才會正對著手寫內容
 const grid = ({ cols }: Layout) => ({
@@ -31,19 +35,25 @@ const grid = ({ cols }: Layout) => ({
 })
 const FIELD = Object.fromEntries(STAT_FIELDS.map((f) => [f.key, f])) as Record<StatKey, (typeof STAT_FIELDS)[number]>
 
+const attackMissed = ({ layout: { fields }, counts }: Row) => {
+  const n = (k: StatKey) => counts[fields.indexOf(k)]
+  return fields.includes('attackCount') && n('attackCount') < n('attackPoint') + n('attackError')
+}
+
 export default function SheetSection({ gameId, players, onApply }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
-  const [file, setFile] = useState<SheetFile>()
+  const [files, setFiles] = useState<SheetFile[]>([])
   const [rows, setRows] = useState<Row[]>()
   const [added, setAdded] = useState<Person[]>([])
   const [draft, setDraft] = useState({ number: '', name: '' })
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; error?: boolean }>()
+  const pdfs = files.filter((f) => f.type === 'application/pdf')
 
   useEffect(() => {
     let live = true
-    loadSheet(gameId).then(
-      (f) => live && setFile(f),
+    loadSheets(gameId).then(
+      (f) => live && setFiles(f),
       () => live && setMessage({ text: '這個瀏覽器無法保存檔案（可能是無痕模式），仍可讀取 PDF 填入數據。', error: true }),
     )
     return () => {
@@ -51,42 +61,55 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
     }
   }, [gameId])
 
-  const read = async (f: SheetFile) => {
+  /** 依序讀取；note 為保存檔案時的提醒，和讀取結果一起顯示 */
+  const read = async (list: SheetFile[], note = '') => {
     setBusy(true)
     setRows(undefined)
-    try {
-      // pdf.js 會取走傳入的緩衝區，給它一份複本
-      const reading = await readSheet(f.data.slice(0))
-      setAdded([])
-      setRows(reading.rows.map((r) => ({ ...r, who: '' })))
-      setMessage(undefined)
-    } catch (e) {
-      setMessage({ text: e instanceof SheetError ? e.message : '讀取失敗，請再試一次。', error: true })
-    } finally {
-      setBusy(false)
+    const found: Row[] = []
+    const problems: string[] = note ? [note] : []
+    for (const [sheet, f] of list.entries()) {
+      try {
+        // pdf.js 會取走傳入的緩衝區，給它一份複本
+        const reading = await readSheet(f.data.slice(0))
+        // 同一局的同一種數據只能來自一份檔案，否則會加兩次
+        const clash = reading.rows
+          .map((r) => found.find((x) => x.set === r.set && x.layout.fields.some((k) => r.layout.fields.includes(k))))
+          .find(Boolean)
+        if (clash) problems.push(`「${f.name}」和「${clash.fileName}」有同一局的相同數據，為避免重複計算，這次沒有讀入。`)
+        else found.push(...reading.rows.map((r) => ({ ...r, who: '', sheet, fileName: f.name })))
+      } catch (e) {
+        const reason = e instanceof SheetError ? e.message : '讀取失敗，請再試一次。'
+        problems.push(list.length > 1 ? `「${f.name}」：${reason}` : reason)
+      }
     }
+    setAdded([])
+    setRows(found.length ? found : undefined)
+    setMessage(problems.length ? { text: problems.join('\n'), error: true } : undefined)
+    setBusy(false)
   }
 
-  const choose = async (picked: File) => {
-    if (!SHEET_TYPES.includes(picked.type)) {
+  const choose = async (picked: File[]) => {
+    const usable = picked.filter((f) => SHEET_TYPES.includes(f.type))
+    if (!usable.length) {
       setMessage({ text: '請選擇 PDF、PNG 或 JPG 檔案。', error: true })
       return
     }
-    if (file && !window.confirm(`這場比賽已保存「${file.name}」，要用新檔案取代嗎？`)) return
-    const next = { name: picked.name, type: picked.type, data: await picked.arrayBuffer() }
-    let saved = true
+    const next = await Promise.all(
+      usable.map(async (f) => ({ name: f.name, type: f.type, data: await f.arrayBuffer() })),
+    )
+    let note = ''
     try {
-      await saveSheet(gameId, next)
-      setFile(next)
+      setFiles(await addSheets(gameId, next))
     } catch {
-      saved = false
+      note = '檔案無法保存在這個瀏覽器（可能是無痕模式或空間不足），請自行保留原檔。'
     }
-    if (next.type === 'application/pdf') await read(next)
-    else {
-      setRows(undefined)
-      setMessage({ text: '圖片已保存。自動讀取只支援平板書寫的 PDF，這份請手動輸入數據。' })
-    }
-    if (!saved) setMessage({ text: '檔案無法保存在這個瀏覽器（可能是無痕模式或空間不足），請自行保留原檔。', error: true })
+    const list = next.filter((f) => f.type === 'application/pdf')
+    if (list.length) return read(list, note)
+    setMessage(
+      note
+        ? { text: note, error: true }
+        : { text: '圖片已保存。自動讀取只支援平板書寫的 PDF，這份請手動輸入數據。' },
+    )
   }
 
   const patch = (i: number, f: (r: Row) => Row) => setRows((rs) => rs?.map((r, j) => (j === i ? f(r) : r)))
@@ -94,11 +117,13 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
     setRows((rs) => {
       const target = rs?.[i]
       return rs?.map((r, j) =>
-        // 各局通常依同樣順序填寫：後面幾局同一列還沒選時先沿用，再由使用者核對
-        j === i || (target && r.set > target.set && r.row === target.row && !r.who) ? { ...r, who } : r,
+        // 各局、A 與 B 表通常依同樣順序填寫：後面同一列還沒選時先沿用，再由使用者核對
+        j === i || (target && j > i && r.row === target.row && !r.who) ? { ...r, who } : r,
       )
     })
 
+  const several = new Set(rows?.map((r) => r.sheet)).size > 1
+  const tag = (r: Row) => (several ? `${r.layout.name} ` : '')
   const people: Person[] = [...players, ...added]
   const label = (p: Person) => `#${p.number || '－'} ${p.name || '未命名'}`
   const pendingRows = rows?.filter((r) => !r.who).length ?? 0
@@ -107,8 +132,8 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
     ? [
         ...new Set(
           rows
-            .filter((r, i) => r.who && r.who !== SKIP && rows.some((x, j) => j < i && x.set === r.set && x.who === r.who))
-            .map((r) => `第${SET_NAMES[r.set - 1]}局 ${label(people.find((p) => p.id === r.who)!)}`),
+            .filter((r, i) => r.who && r.who !== SKIP && rows.some((x, j) => j < i && x.sheet === r.sheet && x.set === r.set && x.who === r.who))
+            .map((r) => `${tag(r)}第${SET_NAMES[r.set - 1]}局 ${label(people.find((p) => p.id === r.who)!)}`),
         ),
       ]
     : []
@@ -118,8 +143,10 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
     const totals = people.flatMap((p) => {
       const mine = rows.filter((r) => r.who === p.id)
       if (!mine.length) return []
-      const stats = emptyStats()
-      for (const r of mine) r.layout.fields.forEach((k, i) => (stats[k] += r.counts[i]))
+      // 舊版與整合版代表整場的完整紀錄；A、B 表只取代自己的欄位
+      const whole = mine.some((r) => r.layout.fields.includes('serveCount') && r.layout.fields.includes('receiveError'))
+      const stats: Partial<Stats> = whole ? emptyStats() : {}
+      for (const r of mine) r.layout.fields.forEach((k, i) => (stats[k] = (stats[k] ?? 0) + r.counts[i]))
       // 那一局有任何紀錄就算上場
       const playedSets = new Set(mine.filter((r) => r.counts.some((n) => n > 0)).map((r) => r.set)).size
       return [{ id: p.id, number: p.number, name: p.name, stats, playedSets: playedSets || undefined }]
@@ -128,16 +155,23 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
       setMessage({ text: '所有列都設為不匯入，沒有資料可以填入。', error: true })
       return
     }
-    const overwrite = players.filter((p) => hasRecord(p) && totals.some((t) => t.id === p.id))
+    const overwrite = players.filter((p) =>
+      totals.some((t) => t.id === p.id && Object.keys(t.stats).some((k) => p.stats[k as StatKey] > 0)),
+    )
     if (
       overwrite.length &&
-      !window.confirm(`${overwrite.map(label).join('、')} 在這場已有數據，會被記分表的合計取代，確定嗎？`)
+      !window.confirm(`${overwrite.map(label).join('、')} 在這場已有同類數據，會被記分表的合計取代，確定嗎？`)
     )
       return
     const sets = new Set(rows.filter((r) => r.who !== SKIP).map((r) => r.set)).size
+    // 只有 A 或 B 其中一張時，另一半還沒有數據
+    const have = (k: StatKey) => rows.some((r) => r.layout.fields.includes(k)) || players.some((p) => p.stats[k] > 0)
+    const attack = have('serveCount') || have('attackCount')
+    const passing = have('receiveGood') || have('receiveError') || have('defenseGood') || have('setGood')
+    const missing = attack && passing ? '' : `\n還沒有${attack ? '接發、防守、舉球（B 表）' : '發球、攻擊、攔網（A 表）'}的數據，補上後分數才完整。`
     onApply({ totals, sets })
     setRows(undefined)
-    setMessage({ text: `已填入 ${sets} 局、${totals.length} 位球員的合計次數。上場局數依「那一局有沒有紀錄」判斷，請在下方表格核對。` })
+    setMessage({ text: `已填入 ${sets} 局、${totals.length} 位球員的合計次數。上場局數依「那一局有沒有紀錄」判斷，請在下方表格核對。${missing}` })
   }
 
   return (
@@ -146,24 +180,69 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
         <div className="min-w-0">
           <h2 className="text-lg font-bold">手寫記分表</h2>
           <p className="text-sm text-slate-600">
-            {file
-              ? `已保存：${file.name}`
-              : '丟入用平板填寫的記分表 PDF，會自動數「正」字的筆畫，原檔也會保存在這場比賽。'}
+            匯入用平板填寫的記分表 PDF，會自動分辨是哪一種表、數「正」字的筆畫。可以一次選 A、B 兩份，原檔都會保存在這場比賽。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a className="btn" href={`${import.meta.env.BASE_URL}score-sheet.pdf`} download="動機女排比賽數據記分表.pdf">
-            下載空白記分表
+          {pdfs.length > 1 && (
+            <button className="btn" disabled={busy} onClick={() => void read(pdfs)}>
+              全部重新讀取
+            </button>
+          )}
+          <button className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
+            {busy ? '讀取中…' : '匯入記分表'}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            accept={SHEET_TYPES.join(',')}
+            className="hidden"
+            aria-label="選擇手寫記分表"
+            onChange={(e) => {
+              const picked = [...(e.target.files ?? [])]
+              e.target.value = ''
+              if (picked.length) void choose(picked)
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 px-4 pb-4 text-sm sm:px-5">
+        <span className="text-slate-600">下載空白記分表</span>
+        {BLANKS.map((b) => (
+          <a
+            key={b.path}
+            className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-slate-700 hover:border-slate-400"
+            href={`${import.meta.env.BASE_URL}${b.path}`}
+            download={`動機女排記分表-${b.label.replace(' ', '')}.pdf`}
+          >
+            {b.label}
+            <span className="ml-1 text-xs text-slate-500">{b.hint}</span>
           </a>
-          {file && (
-            <>
+        ))}
+      </div>
+
+      {files.length > 0 && (
+        <ul className="mx-4 mb-4 rounded-lg border border-slate-200 sm:mx-5" aria-label="已保存的記分表">
+          {files.map((f, i) => (
+            <li key={i} className="flex flex-wrap items-center gap-2 border-slate-200 px-3 py-2 not-first:border-t">
+              <span className="min-w-0 flex-1 basis-48 text-sm break-all">{f.name}</span>
+              <button className="btn" aria-label={`開啟 ${f.name}`} onClick={() => openSheet(f)}>
+                開啟原檔
+              </button>
+              {f.type === 'application/pdf' && (
+                <button className="btn" aria-label={`重新讀取 ${f.name}`} disabled={busy} onClick={() => void read([f])}>
+                  重新讀取
+                </button>
+              )}
               <button
                 className="btn btn-danger"
+                aria-label={`移除 ${f.name}`}
                 onClick={async () => {
-                  if (!window.confirm(`確定移除「${file.name}」？已填入的數據不受影響。`)) return
+                  if (!window.confirm(`確定移除「${f.name}」？已填入的數據不受影響。`)) return
                   try {
-                    await deleteSheet(gameId)
-                    setFile(undefined)
+                    setFiles(await removeSheet(gameId, f))
                     setRows(undefined)
                     setMessage(undefined)
                   } catch {
@@ -173,42 +252,19 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
               >
                 移除
               </button>
-              <button className="btn" onClick={() => openSheet(file)}>
-                開啟原檔
-              </button>
-              {file.type === 'application/pdf' && (
-                <button className="btn" disabled={busy} onClick={() => void read(file)}>
-                  重新讀取
-                </button>
-              )}
-            </>
-          )}
-          <button className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
-            {busy ? '讀取中…' : file ? '更換檔案' : '選擇記分表'}
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept={SHEET_TYPES.join(',')}
-            className="hidden"
-            aria-label="選擇手寫記分表"
-            onChange={(e) => {
-              const picked = e.target.files?.[0]
-              e.target.value = ''
-              if (picked) void choose(picked)
-            }}
-          />
-        </div>
-      </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-      {!file && !rows && (
+      {!files.length && !rows && (
         <div
           className="mx-4 mb-4 rounded-lg border-2 border-dashed border-slate-300 p-6 text-center text-sm text-slate-600 sm:mx-5 sm:mb-5"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
-            const picked = e.dataTransfer.files[0]
-            if (picked && !busy) void choose(picked)
+            const picked = [...e.dataTransfer.files]
+            if (picked.length && !busy) void choose(picked)
           }}
         >
           也可以把檔案拖曳到這裡
@@ -216,7 +272,7 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
       )}
       <p
         role="status"
-        className={`px-4 pb-4 text-sm empty:hidden sm:px-5 ${message?.error ? 'text-red-700' : 'text-blue-700'}`}
+        className={`px-4 pb-4 text-sm whitespace-pre-line empty:hidden sm:px-5 ${message?.error ? 'text-red-700' : 'text-blue-700'}`}
       >
         {message?.text}
       </p>
@@ -260,16 +316,18 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
           </form>
 
           {rows.map((r, i) => (
-            <div key={`${r.set}-${r.row}`}>
-              {(i === 0 || rows[i - 1].set !== r.set) && (
-                <h4 className="mt-5 mb-1 font-bold">第{SET_NAMES[r.set - 1]}局</h4>
+            <div key={`${r.sheet}-${r.set}-${r.row}`}>
+              {(i === 0 || rows[i - 1].set !== r.set || rows[i - 1].sheet !== r.sheet) && (
+                <h4 className="mt-5 mb-1 font-bold">
+                  第{SET_NAMES[r.set - 1]}局<span className="ml-2 text-sm font-normal text-slate-600">{r.layout.name}</span>
+                </h4>
               )}
               <div className="mt-2 rounded-lg border border-slate-200 p-3">
                 <label className="mb-2 flex items-center gap-2 text-sm">
                   <span className="shrink-0 text-slate-600">第 {r.row + 1} 列</span>
                   <select
                     className={`field w-auto min-w-44 ${r.who ? '' : 'border-amber-500'}`}
-                    aria-label={`第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列的球員`}
+                    aria-label={`${tag(r)}第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列的球員`}
                     value={r.who}
                     onChange={(e) => assign(i, e.target.value)}
                   >
@@ -296,13 +354,13 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
                         </span>
                       ))}
                     </div>
-                    <img src={r.image} alt={`第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列原圖`} className="block w-full" />
+                    <img src={r.image} alt={`${tag(r)}第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列原圖`} className="block w-full" />
                     <div className="mt-1 grid" style={grid(r.layout)}>
                       <span />
                       {r.layout.fields.map((k) => FIELD[k]).map((f, c) => (
                         <span key={f.key} className="px-0.5">
                           <input
-                            aria-label={`第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列 ${f.label}`}
+                            aria-label={`${tag(r)}第${SET_NAMES[r.set - 1]}局第 ${r.row + 1} 列 ${f.label}`}
                             inputMode="numeric"
                             className={`field px-0 text-center tabular-nums ${
                               r.suspect[c] ? 'border-amber-500 bg-amber-100 font-bold' : r.counts[c] ? 'font-bold' : 'text-slate-500'
@@ -321,6 +379,9 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
                         </span>
                       ))}
                     </div>
+                    {attackMissed(r) && (
+                      <p className="mt-1 text-sm text-amber-800">攻擊次數比「得分＋失分」少，請核對是否漏記。</p>
+                    )}
                   </div>
                 </div>
               </div>

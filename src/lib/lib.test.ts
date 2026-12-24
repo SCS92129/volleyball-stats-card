@@ -8,7 +8,7 @@ import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitiz
 import { buildView, enoughData, nameConflicts, rateSeason } from './season'
 import { LAYOUTS, countTally, detectLayout, isBent } from './tally'
 import type { SetTable, Stroke } from './tally'
-import { parseSheets, toBase64 } from './sheetStore'
+import { mergeSheets, parseSheets, toBase64 } from './sheetStore'
 import { cleanCondition, conditionHint, conditionText } from './condition'
 import { emptyStats } from './types'
 import type { Game, PlayerData, Stats, Store } from './types'
@@ -69,6 +69,24 @@ describe('計分', () => {
     expect(team[0].scores).toEqual(team[1].scores)
     expect(team.map((t) => t.sets)).toEqual([1, 3])
     expect(team.map((t) => t.few)).toEqual([['serve', 'attack', 'block'], []])
+  })
+  it('有攻擊次數時以效率計分，與上場局數無關；沒記次數的比賽沿用舊公式', () => {
+    const team = (...stats: Partial<Stats>[]) =>
+      rateTeam(stats.map((x, i) => ({ ...make(x), sets: 1, id: `${i}`, starter: true, notes: {} })), DEFAULT_SETTINGS, 3).rated
+    const [a, b, idle, few] = team(
+      { attackCount: 10, attackPoint: 5, attackError: 2 },
+      { attackCount: 30, attackPoint: 5, attackError: 2 },
+      { foul: 1 },
+      { attackCount: 2, attackPoint: 3 }, // 漏記次數，至少以 3 次計
+    )
+    expect([a.scores.attack, b.scores.attack, few.scores.attack]).toEqual([80, 60, 100])
+    expect([a.few, few.few]).toEqual([[], ['attack']])
+    expect(idle.noTouch).toEqual(['attack'])
+    expect(idle.excluded).toContain('attack')
+    expect(Object.values(draftNotes(a)).join()).toContain('攻擊 10 次，得 5 失 2')
+    const [old] = team({ attackPoint: 5, attackError: 2 })
+    expect(old.scores.attack).toBe(89) // 65 + (20 - 12) × 3
+    expect(old.tracked.attack).toBe(false)
   })
   it('舊的共用權重轉成各位置權重，保留調整過的輕重；之後照使用者設定', () => {
     const load = (settings: object) => sanitize({ players: [], settings }).settings
@@ -336,6 +354,16 @@ describe('所有比賽', () => {
     expect(s.recent!.scores.attack).toBe(91) // 11 分 / 5 局 × 3 × 4 = 26.4
     expect(enoughData(rateSeason(store(three[0], three[1])).rated[0])).toBe(false)
   })
+  it('攻擊：有記次數的場次合併計算效率，再與舊場次依場數平均', () => {
+    const [r] = rateSeason(
+      store(
+        game('2026-01-01', { attackPoint: 2 }), // 65 + 8 × 1.5 = 77
+        game('2026-01-02', { attackCount: 10, attackPoint: 5, attackError: 2 }),
+        game('2026-01-03', { attackCount: 30, attackPoint: 5, attackError: 2 }), // 合併 6 / 40 = 15% → 65
+      ),
+    ).rated
+    expect(r.scores.attack).toBe(69) // (65 × 2 + 77) / 3
+  })
   it('上場局數隨備份保存，開新比賽清空，不超過該場局數', () => {
     const s = store(game('2026-01-01', { foul: 1 }))
     s.games[0].players[0].sets = 1
@@ -437,12 +465,44 @@ describe('手寫記分表', () => {
         : ['receiveGood', 'receiveError', 'receiveOff', 'defenseGood', 'defenseError', 'defenseOff'],
     )
   })
+  it('三種新表的欄位合起來完整、不重疊，每欄對應正確', () => {
+    const { all, a, b } = LAYOUTS
+    for (const layout of [all, a, b]) {
+      const { cols, fields } = layout
+      expect(cols).toHaveLength(fields.length + 2)
+      const strokes = fields.flatMap((_, i): Stroke[] =>
+        Array.from({ length: i + 1 }, () => [[cols[i + 1] + 8, 478], [cols[i + 1] + 18, 478]]),
+      )
+      expect(countTally(strokes, { ...table, layout })[0].counts).toEqual(fields.map((_, i) => i + 1))
+    }
+    expect([...a.fields, ...b.fields].sort()).toEqual([...all.fields].sort())
+    expect(a.fields).toEqual([
+      'serveCount', 'servePoint', 'serveError', 'attackCount', 'attackPoint', 'attackError', 'blockPoint', 'blockError', 'foul',
+    ])
+    expect(LAYOUTS.v4.fields).not.toContain('attackCount')
+  })
+  it('依表頭分辨整合版、A、B；定稿前的草稿不硬讀', () => {
+    const at = (text: string, x: number) => {
+      const xs = Array.from(text, () => 0)
+      xs[text.indexOf('攻擊次數')] = x
+      return xs
+    }
+    const all = '顆數 攻擊次數 得分 接發 到位 未到位 防守 到位 未到位 舉球 到位 沒到位'
+    expect(detectLayout(all, at(all, 184))).toBe(LAYOUTS.all)
+    expect(detectLayout(all, at(all, 257))).toBeNull()
+    const a = '顆數 攻擊次數 得分 失分 攔網'
+    expect(detectLayout(a, at(a, 320))).toBe(LAYOUTS.a)
+    expect(detectLayout(a, at(a, 480))).toBeNull()
+    expect(detectLayout('顆數 得分 失分 未得分 攔網', [])).toBeNull()
+    const b = '接發 到位 失分 未到位 防守 到位 失分 未到位 舉球 到位 沒到位 主要攻擊落點與發球特性'
+    expect(detectLayout(b, [])).toBe(LAYOUTS.b)
+  })
   it('依表頭分辨 v2 與新版', () => {
-    const v2 = '接發 防守 失分 未到位 失分 未到位 到位 沒到位'
+    const v2 = '顆數 接發 防守 失分 未到位 失分 未到位 到位 沒到位'
     expect(detectLayout(v2 + v2, [])).toBe(LAYOUTS.v2)
     expect(detectLayout('', [])).toBe(LAYOUTS.v2)
     // 文字先後相同，只有「未到位」印的位置不同
-    const text = '接發 失分 未到位 到位 防守 失分 未 到位 到位 舉球 到位 沒到位'
+    const text = '顆數 接發 失分 未到位 到位 防守 失分 未 到位 到位 舉球 到位 沒到位'
     const at = (receive: number, defense: number) => {
       const xs = Array.from(text, () => 0)
       xs[text.indexOf('未')] = receive
@@ -482,7 +542,13 @@ describe('手寫記分表', () => {
     const store = loadStore()
     const text = toBackup(store, { g: { name: 'a.pdf', type: 'application/pdf', base64: toBase64(data) } })
     expect(parseBackup(text)).toEqual(store)
-    expect(parseSheets(text)).toEqual([['g', { name: 'a.pdf', type: 'application/pdf', data }]])
+    const a = { name: 'a.pdf', type: 'application/pdf', data }
+    expect(parseSheets(text)).toEqual([['g', [a]]]) // 較早的備份每場一份
+    const b = { name: 'b.pdf', type: 'application/pdf', data: new Uint8Array([1, 2]).buffer }
+    const both = [a, b].map((x) => ({ name: x.name, type: x.type, base64: toBase64(x.data) }))
+    expect(parseSheets(toBackup(store, { g: both }))).toEqual([['g', [a, b]]])
+    expect(mergeSheets([a], [b, { ...a, name: '改名.pdf' }])).toEqual([a, b]) // 內容相同不重複，其餘保留
+    expect(mergeSheets([a], [{ ...b, name: 'a.pdf' }])).toHaveLength(2) // 同名但內容不同也要保留
     expect(parseSheets(toBackup(store))).toEqual([])
     expect(parseSheets('{"sheets":{"g":{"type":"text/html","base64":""}}}')).toEqual([])
   })

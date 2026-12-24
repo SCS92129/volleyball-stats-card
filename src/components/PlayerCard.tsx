@@ -38,6 +38,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
   const { player, scores, overall, excluded, history, tracked, noTouch, few, weightless } = rated
   const s = player.stats
   const raw = (d: Dim) => [
+    ...(d === 'attack' && tracked.attack ? [`次數 ${s.attackCount}`] : []),
     ...(d === 'receive' && tracked.receive ? [`到位 ${s.receiveGood}`] : []),
     ...(d === 'defense' && tracked.defense ? [`到位 ${s.defenseGood}`] : []),
     ...RAW[d](s),
@@ -68,7 +69,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
   const remarks = [
     weightless.length > 0 &&
       `${DIMENSIONS.filter((d) => weightless.includes(d.key)).map((d) => d.label).join('、')}（依位置）`,
-    idle.length > 0 && `${idle.map((d) => (d === 'receive' ? '接發' : '防守')).join('、')}（無紀錄）`,
+    idle.length > 0 && `${DIMENSIONS.filter((d) => idle.includes(d.key)).map((d) => d.label).join('、')}（無紀錄）`,
     excluded.includes('set') && !weightless.includes('set') && '舉球（未舉球）',
   ].filter(Boolean)
 

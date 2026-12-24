@@ -8,6 +8,7 @@ export const STAT_FIELDS = [
   { key: 'serveCount', label: '發球顆數', short: '顆數', group: '發球' },
   { key: 'servePoint', label: '發球得分', short: '得分', group: '發球' },
   { key: 'serveError', label: '發球失分', short: '失分', group: '發球' },
+  { key: 'attackCount', label: '攻擊次數', short: '次數', group: '攻擊／吊球' },
   { key: 'attackPoint', label: '攻擊得分', short: '得分', group: '攻擊／吊球' },
   { key: 'attackError', label: '攻擊失分', short: '失分', group: '攻擊／吊球' },
   { key: 'receiveGood', label: '接發到位', short: '到位', group: '接發' },

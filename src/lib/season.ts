@@ -1,10 +1,10 @@
 import { STAT_FIELDS, emptyStats } from './types'
 import type { Dim, DimScores, Game, Player, Store } from './types'
 import {
-  FEW, NO_TOUCH_SCORE, PASS_DIMS, clamp, dimScores, excludedDims, fewDims, hasRecord, overallScore, passRate,
+  FEW, NO_TOUCH_SCORE, RATE_DIMS, clamp, dimScores, excludedDims, fewDims, hasRecord, overallScore, rateScore,
   ratePlayer, rateTeam, setsPlayed, summarize, touches, trackedIn, weightlessDims,
 } from './scoring'
-import type { PassDim, Rated, TeamRating, Tracked } from './scoring'
+import type { RateDim, Rated, TeamRating, Tracked } from './scoring'
 import { playerKey } from './csv'
 import { MAX_STARTERS } from './storage'
 
@@ -27,7 +27,7 @@ export const enoughData = (r: Rated) => (r.history?.length ?? 0) >= ENOUGH_GAMES
  * 所有比賽的發球、攻擊、攔網：次數與上場局數各自加總，再以每局平均套公式。
  * 不能只加總次數：得失分會隨場次累積，幾場之後就全部頂到 100 或 20。
  * 舉球本來就是比率，因此用全部場次的到位率。
- * 接發與防守同理：有到位紀錄的場次合併計算比率，再與沒有到位紀錄的舊場次依場數平均。
+ * 接發、防守與有記次數的攻擊同理：有紀錄的場次合併計算比率，再與沒有到位紀錄的舊場次依場數平均。
  */
 export function rateSeason({ games, settings, season }: Store): TeamRating {
   const groups = new Map<string, { game: Game; player: Player }[]>()
@@ -58,32 +58,38 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
       const { scores, overall, noTouch, few, sets } = ratePlayer(p, settings, trackedBy.get(game)!, game.match.sets)
       return { game, scores, overall, noTouch, few, sets, condition: p.condition }
     })
-    const isTracked = (d: PassDim) => played.some(({ game }) => trackedBy.get(game)![d])
-    const tracked: Tracked = { receive: isTracked('receive'), defense: isTracked('defense') }
-    // 只計有到位紀錄的場次，與比率採用的次數一致
-    const fewTouches = PASS_DIMS.filter((d) => {
+    const isTracked = (d: RateDim) => played.some(({ game }) => trackedBy.get(game)![d])
+    const tracked: Tracked = {
+      attack: isTracked('attack'),
+      receive: isTracked('receive'),
+      defense: isTracked('defense'),
+    }
+    // 只計有總次數紀錄的場次，與比率採用的次數一致
+    const fewTouches = RATE_DIMS.filter((d) => {
       const n = played.reduce((sum, { game, player: p }) => sum + (trackedBy.get(game)![d] ? touches(p, d) : 0), 0)
       return n > 0 && n < FEW
     })
     const few: Dim[] = [
       ...fewTouches,
-      ...fewDims(player, tracked, total).filter((d) => d !== 'receive' && d !== 'defense'),
+      ...fewDims(player, tracked, total).filter((d) => !fewTouches.includes(d as RateDim) && !tracked[d as RateDim]),
     ]
-    const passScore = (d: PassDim): number | null => {
+    const passScore = (d: RateDim): number | null => {
       const legacy = history.filter(({ game }) => !trackedBy.get(game)![d]).map((h) => h.scores[d])
       const counted = played.filter(({ game, player: p }) => trackedBy.get(game)![d] && touches(p, d))
       if (!legacy.length && !counted.length) return null
       const pooled = emptyStats()
       for (const { player: p } of counted) for (const f of STAT_FIELDS) pooled[f.key] += p.stats[f.key]
-      const ratio = counted.length ? clamp(passRate({ ...player, stats: pooled }, d, settings.offCredit)) : 0
+      const ratio = counted.length ? clamp(rateScore({ ...player, stats: pooled }, d, settings)) : 0
       return Math.round(
         (ratio * counted.length + legacy.reduce((n, v) => n + v, 0)) / (counted.length + legacy.length),
       )
     }
-    const pass = { receive: passScore('receive'), defense: passScore('defense') }
-    const noTouch = PASS_DIMS.filter((d) => pass[d] === null)
+    const pass = { attack: passScore('attack'), receive: passScore('receive'), defense: passScore('defense') }
+    const noTouch = RATE_DIMS.filter((d) => pass[d] === null)
     const scores: DimScores = {
       ...dimScores(player, settings, tracked, total),
+      // 完全沒記次數時，維持以全部上場局數的每局平均計算
+      ...(tracked.attack && { attack: pass.attack ?? NO_TOUCH_SCORE }),
       receive: pass.receive ?? NO_TOUCH_SCORE,
       defense: pass.defense ?? NO_TOUCH_SCORE,
     }
