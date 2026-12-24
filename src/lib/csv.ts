@@ -1,9 +1,10 @@
 import { POSITIONS, STAT_FIELDS, emptyStats } from './types'
 import type { PlayerData, Position } from './types'
 
-const HEADERS = ['背號', '姓名', '位置', ...STAT_FIELDS.map((f) => f.label)]
-/** 加入「到位」欄之前匯出的 CSV 仍可匯入，缺少的欄位視為 0 */
-const OPTIONAL = ['接發到位', '防守到位']
+const SETS = '上場局數'
+const HEADERS = ['背號', '姓名', '位置', SETS, ...STAT_FIELDS.map((f) => f.label)]
+/** 較早匯出的 CSV 沒有這些欄位，仍可匯入 */
+const OPTIONAL = ['接發到位', '防守到位', SETS]
 const BOM = '\uFEFF'
 
 const cell = (v: string | number) => {
@@ -12,7 +13,7 @@ const cell = (v: string | number) => {
 }
 
 export function toCsv(players: PlayerData[]): string {
-  const rows = players.map((p) => [p.number, p.name, p.position, ...STAT_FIELDS.map((f) => p.stats[f.key])])
+  const rows = players.map((p) => [p.number, p.name, p.position, p.sets ?? '', ...STAT_FIELDS.map((f) => p.stats[f.key])])
   return BOM + [HEADERS, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'
 }
 
@@ -102,7 +103,7 @@ export function parseCsv(text: string): CsvResult {
   }
 
   const at = (r: string[], h: string) => r[headers.indexOf(h)] ?? ''
-  const merged = new Map<string, { data: PlayerData; rows: number; position: string }>()
+  const merged = new Map<string, { data: PlayerData; rows: number; position: string; sets: number; given: boolean }>()
   body.forEach((r, i) => {
     const where = `第 ${i + 1} 筆資料`
     const number = at(r, '背號').replace(/^#/, '')
@@ -121,6 +122,12 @@ export function parseCsv(text: string): CsvResult {
       }
       stats[f.key] = Number(raw)
     }
+    const rawSets = at(r, SETS).normalize('NFKC')
+    if (rawSets && !/^[1-9]\d*$/.test(rawSets)) {
+      errors.push(`${where}（${name || number}）：「${SETS}」的值「${rawSets}」不是 1 以上的整數。`)
+    }
+    // 沒填時，有紀錄的一列算一局；全檔都是一人一列則無從判斷，最後再略過
+    const sets = Number(rawSets) || (Object.values(stats).some((n) => n > 0) ? 1 : 0)
     const position = at(r, '位置')
     if (position && !POSITIONS.includes(position as Position)) {
       errors.push(`${where}（${name || number}）：位置「${position}」不在 ${POSITIONS.join('、')} 之中。`)
@@ -128,10 +135,12 @@ export function parseCsv(text: string): CsvResult {
     const key = playerKey({ number, name })
     const prev = merged.get(key)
     if (!prev) {
-      merged.set(key, { data: { number, name, position: '大砲', stats }, rows: 1, position })
+      merged.set(key, { data: { number, name, position: '大砲', stats }, rows: 1, position, sets, given: Boolean(rawSets) })
       return
     }
     prev.rows++
+    prev.sets += sets
+    prev.given ||= Boolean(rawSets)
     for (const f of STAT_FIELDS) prev.data.stats[f.key] += stats[f.key]
     if (position && prev.position && position !== prev.position) {
       warnings.push(`#${number} ${name} 有不同的位置，採用第一筆「${prev.position}」。`)
@@ -141,7 +150,9 @@ export function parseCsv(text: string): CsvResult {
 
   const all = [...merged.values()]
   const seen = new Set<string>()
+  const maxRows = Math.max(0, ...all.map((m) => m.rows))
   for (const m of all) {
+    if (m.sets && (m.given || maxRows > 1)) m.data.sets = m.sets
     if (m.position) m.data.position = m.position as Position
     else warnings.push(`#${m.data.number} ${m.data.name} 沒有填位置，暫設為「大砲」。`)
     if (m.data.number && seen.has(m.data.number)) {
@@ -149,7 +160,7 @@ export function parseCsv(text: string): CsvResult {
     }
     seen.add(m.data.number)
   }
-  return result(all.map((m) => m.data), Math.max(0, ...all.map((m) => m.rows)), body.length)
+  return result(all.map((m) => m.data), maxRows, body.length)
 }
 
 /** Excel 繁中版另存「CSV（逗號分隔）」是 Big5，不是 UTF-8，兩種都要能讀 */

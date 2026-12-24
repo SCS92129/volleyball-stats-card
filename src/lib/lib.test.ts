@@ -5,7 +5,7 @@ import { draftNotes } from './insights'
 import { cardFilename, uniqueName } from './export'
 import { sampleState } from './sample'
 import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitize, toBackup } from './storage'
-import { buildView, nameConflicts, rateSeason } from './season'
+import { buildView, enoughData, nameConflicts, rateSeason } from './season'
 import { LAYOUTS, countTally, detectLayout, isBent } from './tally'
 import type { SetTable, Stroke } from './tally'
 import { parseSheets, toBase64 } from './sheetStore'
@@ -29,7 +29,7 @@ describe('計分', () => {
     })
     const s = dimScores(p, DEFAULT_SETTINGS)
     expect(s).toEqual({ serve: 87, attack: 67, receive: 81, defense: 76, block: 75, set: 86 })
-    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(79) // 472 / 6 = 78.67
+    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(76) // (87 + 67×2 + 81×2 + 76×1.5 + 75) / 7.5 = 76.27，大砲不計舉球
   })
   it('限制在 20–100，發球顆數最多加 10', () => {
     expect(dimScores(make({ attackPoint: 50, receiveError: 50, setBad: 5 }), DEFAULT_SETTINGS)).toMatchObject({
@@ -38,19 +38,46 @@ describe('計分', () => {
     expect(dimScores(make({ serveCount: 100 }), DEFAULT_SETTINGS).serve).toBe(80)
   })
   it('未舉球顯示 60，預設不計入綜合評分，可由開關改為計入', () => {
-    const p = make({})
+    const p = make({}, '輔舉')
     expect(dimScores(p, DEFAULT_SETTINGS).set).toBe(60)
-    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(78) // 390 / 5
-    expect(overallScore(p, { ...DEFAULT_SETTINGS, excludeUnset: false })).toBe(75) // 450 / 6
+    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(77) // 502.5 / 6.5 = 77.3
+    expect(overallScore(p, { ...DEFAULT_SETTINGS, excludeUnset: false })).toBe(75) // 562.5 / 7.5
   })
-  it('自由球員不計發球與攔網', () => {
+  it('自由球員只計接發、防守與舉球', () => {
     const p = make({ serveError: 6, blockError: 6 }, '自由')
-    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(85) // (65+95+95) / 3
+    expect(overallScore(p, DEFAULT_SETTINGS)).toBe(95)
   })
   it('犯規不影響分數；權重全 0 不會出錯', () => {
-    expect(overallScore(make({ foul: 20 }), DEFAULT_SETTINGS)).toBe(78)
+    expect(overallScore(make({ foul: 20 }), DEFAULT_SETTINGS)).toBe(80) // 597.5 / 7.5
     const zero = { serve: 0, attack: 0, receive: 0, defense: 0, block: 0, set: 0 }
-    expect(overallScore(make({}), { ...DEFAULT_SETTINGS, weight: zero })).toBe(78)
+    expect(overallScore(make({}), { ...DEFAULT_SETTINGS, weights: { ...DEFAULT_SETTINGS.weights, 大砲: zero } })).toBe(75) // 450 / 6
+  })
+  it('同樣的數據，不同位置依權重有不同的綜合評分', () => {
+    const stats = { blockPoint: 4, receiveGood: 2, receiveError: 8, defenseGood: 5, defenseError: 5 }
+    // 攔網 97、接發 20、防守 50、發球 70、攻擊 65
+    expect(overallScore(make(stats, '攔中'), DEFAULT_SETTINGS)).toBe(74) // (70 + 97.5 + 10 + 25 + 242.5) / 6 = 74.17
+    expect(overallScore(make(stats, '大砲'), DEFAULT_SETTINGS)).toBe(55) // (70 + 130 + 40 + 75 + 97) / 7.5 = 54.9
+  })
+  it('發球、攻擊、攔網以每局平均計算：一局的替補與三局的先發同效率同分', () => {
+    const sub = { serveCount: 3, servePoint: 1, attackPoint: 4, attackError: 1, blockPoint: 1 }
+    const full = Object.fromEntries(Object.entries(sub).map(([k, n]) => [k, n * 3]))
+    const team = rateTeam(
+      [sub, full].map((x, i) => ({ ...make(x), sets: i ? undefined : 1, id: `${i}`, starter: true, notes: {} })),
+      DEFAULT_SETTINGS,
+      3,
+    ).rated
+    expect(team[0].scores).toEqual(team[1].scores)
+    expect(team.map((t) => t.sets)).toEqual([1, 3])
+    expect(team.map((t) => t.few)).toEqual([['serve', 'attack', 'block'], []])
+  })
+  it('舊的共用權重轉成各位置權重，保留調整過的輕重；之後照使用者設定', () => {
+    const load = (settings: object) => sanitize({ players: [], settings }).settings
+    expect(load({}).weights).toEqual(DEFAULT_SETTINGS.weights)
+    const old = load({ rev: 2, weight: { serve: 2, attack: 1, receive: 1, defense: 1, block: 1, set: 1 } })
+    expect(old.weights.大砲).toMatchObject({ serve: 2, attack: 2, set: 0 })
+    expect(old.weights.自由.serve).toBe(0)
+    const mine = { ...old, weights: { ...old.weights, 大砲: { ...old.weights.大砲, attack: 0.3 } } }
+    expect(load(mine)).toEqual(mine)
   })
 })
 
@@ -78,7 +105,7 @@ describe('接發與防守到位率', () => {
     const team = rateTeam(people({ receiveGood: 9, receiveError: 1 }, { attackPoint: 5 }), S)
     const idle = team.rated[1]
     expect(idle.noTouch).toEqual(['receive'])
-    expect(idle.overall).toBe(79) // (70 + 85 + 95 + 65) / 4 = 78.75
+    expect(idle.overall).toBe(81) // (70 + 85×2 + 95×1.5 + 65) / 5.5 = 81.36
     expect(team.average.receive).toBe(90)
     expect(Object.values(draftNotes(idle)).join()).not.toContain('接發')
   })
@@ -98,14 +125,14 @@ describe('接發與防守到位率', () => {
     expect(team.rated[0].scores.receive).toBe(82) // (83 × 2 + 79) / 3 = 81.67
     expect(team.rated[0].noTouch).toEqual([])
   })
-  it('接發、防守、舉球 1–4 次標示次數少，不影響分數；沒有到位紀錄的場次不標示', () => {
+  it('接發、防守、舉球 1–4 次標示資料少，不影響分數；沒有到位紀錄的場次不標示', () => {
     const few = (s: Partial<Stats>) => rateTeam(people(s), S).rated[0].few
     expect(few({ receiveGood: 1, receiveOff: 2, receiveError: 1, defenseGood: 5, setGood: 4 })).toEqual(['receive', 'set'])
     expect(few({ receiveGood: 4, receiveError: 1, setGood: 3, setBad: 2 })).toEqual([])
     expect(few({ receiveError: 1, defenseOff: 2 })).toEqual([])
     const one = rateTeam(people({ receiveGood: 1 }), S).rated[0]
     expect(one.scores.receive).toBe(100)
-    expect(draftNotes(one).strength).toContain('接發（100，次數少）')
+    expect(draftNotes(one).strength).toContain('接發（100，資料少）')
   })
   it('所有比賽合計達 5 次就不再標示；舊場次的失誤不算入次數', () => {
     const a = day('2026-01-01', { receiveGood: 3, defenseGood: 2, setGood: 1 })
@@ -152,8 +179,16 @@ describe('CSV', () => {
     const p = { ...make({ foul: 3 }), name: '王,"小"美' }
     expect(parseCsv(toCsv([p])).players).toEqual([p])
   })
+  it('上場局數：一局一列時依有紀錄的列數，也可直接填寫', () => {
+    expect(parseCsv(templateCsv()).players.map((p) => p.sets)).toEqual([2, 1])
+    const one = toCsv([make({ foul: 3 })])
+    expect(parseCsv(one).players[0].sets).toBeUndefined()
+    const filled = { ...make({ foul: 3 }), sets: 2 }
+    expect(parseCsv(toCsv([filled])).players).toEqual([filled])
+    expect(parseCsv(one.replace('大砲,,', '大砲,x,')).errors[0]).toContain('上場局數')
+  })
   it('拒絕錯誤數值與缺欄位', () => {
-    expect(parseCsv(templateCsv().replace('舉球,5', '舉球,-5')).errors[0]).toContain('發球顆數')
+    expect(parseCsv(templateCsv().replace('舉球,,5', '舉球,,-5')).errors[0]).toContain('發球顆數')
     expect(parseCsv('背號,姓名\n1,A').errors[0]).toContain('缺少欄位')
     expect(parseCsv('').errors).toHaveLength(1)
   })
@@ -253,10 +288,10 @@ describe('所有比賽', () => {
     season: { notes: {}, starters: null },
   })
 
-  it('能力分數為各場平均，不會因場次累積頂到 100', () => {
+  it('能力分數以每局平均計算，不會因場次累積頂到 100', () => {
     const games = Array.from({ length: 10 }, (_, i) => game(`2026-01-${10 + i}`, { attackPoint: 5, attackError: 2 }))
     const [r] = rateSeason(store(...games)).rated
-    expect(r.scores.attack).toBe(73) // 每場 65 + 20 - 12
+    expect(r.scores.attack).toBe(77) // 每場 2 局：65 + (20 - 12) × 3 / 2
     expect(r.player.stats.attackPoint).toBe(50)
     expect(r.history).toHaveLength(10)
   })
@@ -284,6 +319,30 @@ describe('所有比賽', () => {
     const pick = (scope: 'game' | 'all') =>
       buildView(s, scope).rating.rated.map((r) => [r.player.number, r.scores, r.overall])
     expect(pick('all')).toEqual(pick('game'))
+  })
+  it('所有比賽依上場局數加權，超過 3 場才另算近況', () => {
+    const at = (day: number, stats: Partial<Stats>, sets?: number): Game => {
+      const g = game(`2026-01-0${day}`, stats)
+      return { ...g, players: g.players.map((p) => ({ ...p, sets })) }
+    }
+    const three = [at(1, { attackPoint: 2 }), at(2, { attackPoint: 1 }, 1), at(3, { attackPoint: 2 })]
+    const [r] = rateSeason(store(...three)).rated
+    expect([r.sets, r.scores.attack]).toEqual([5, 77]) // 5 分 / 5 局 × 3 × 4
+    expect(r.history!.map((h) => h.sets)).toEqual([2, 1, 2])
+    expect(r.recent).toBeUndefined()
+    expect(enoughData(r)).toBe(true)
+    const [s] = rateSeason(store(at(4, { attackPoint: 8 }), ...three)).rated
+    expect(s.recent!.history!.map((h) => h.game.match.date)).toEqual(['2026-01-04', '2026-01-03', '2026-01-02'])
+    expect(s.recent!.scores.attack).toBe(91) // 11 分 / 5 局 × 3 × 4 = 26.4
+    expect(enoughData(rateSeason(store(three[0], three[1])).rated[0])).toBe(false)
+  })
+  it('上場局數隨備份保存，開新比賽清空，不超過該場局數', () => {
+    const s = store(game('2026-01-01', { foul: 1 }))
+    s.games[0].players[0].sets = 1
+    expect(parseBackup(toBackup(s))).toEqual(s)
+    expect(nextGame(s.games[0]).players[0]).not.toHaveProperty('sets')
+    s.games[0].players[0].sets = 9
+    expect(rateSeason(s).rated[0].sets).toBe(2)
   })
   it('當天狀態不影響分數，另外算出只計狀態正常場次的平均', () => {
     const well = game('2026-01-01', { attackPoint: 5, receiveGood: 9, receiveError: 1 })

@@ -53,7 +53,7 @@ export function draftNotes({ player, scores, excluded, few }: Rated): Notes {
   }
   const top = ranked.slice(0, Math.min(2, Math.ceil(ranked.length / 2)))
   const low = ranked.slice(top.length).slice(-2).reverse()
-  const names = (ds: Dim[]) => ds.map((d) => `${LABEL[d]}（${scores[d]}${few.includes(d) ? '，次數少' : ''}）`).join('與')
+  const names = (ds: Dim[]) => ds.map((d) => `${LABEL[d]}（${scores[d]}${few.includes(d) ? '，資料少' : ''}）`).join('與')
   const facts = (ds: Dim[]) => ds.map((d) => FACT[d](s)).join('；')
   return {
     strength: `${names(top)}表現最佳：${facts(top)}，是隊上可以倚重的環節。`,

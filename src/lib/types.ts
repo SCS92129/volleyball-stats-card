@@ -49,6 +49,8 @@ export interface PlayerData {
   name: string
   position: Position
   stats: Stats
+  /** 上場局數；沒有填代表打滿整場 */
+  sets?: number
 }
 export interface Player extends PlayerData {
   id: string
@@ -68,11 +70,11 @@ export interface Match {
 
 export interface Settings {
   base: DimScores
-  weight: DimScores
+  /** 各位置的六維權重，0 代表不計入綜合評分 */
+  weights: Record<Position, DimScores>
   /** 接發、防守「未到位」折算的分數；到位為 100、失分為 0 */
   offCredit: number
   excludeUnset: boolean
-  liberoExclude: boolean
   /** 預設值的版本，用來把舊設定轉換一次 */
   rev: number
 }

@@ -1,6 +1,7 @@
-import { DIMENSIONS } from '../lib/types'
-import type { AppState, Dim, Settings } from '../lib/types'
-import { DEFAULT_SETTINGS } from '../lib/scoring'
+import { useState } from 'react'
+import { DIMENSIONS, POSITIONS } from '../lib/types'
+import type { AppState, Dim, Position, Settings } from '../lib/types'
+import { DEFAULT_SETTINGS, REF_SETS } from '../lib/scoring'
 import type { View } from '../lib/season'
 
 const FORMULA: Record<Dim, string> = {
@@ -20,27 +21,32 @@ interface Props {
 
 export default function SettingsTab({ settings, view, setState }: Props) {
   const patch = (f: (s: Settings) => Settings) => setState((s) => ({ ...s, settings: f(s.settings) }))
+  const [position, setPosition] = useState<Position>('大砲')
   const slider = (kind: 'base' | 'weight', dim: Dim, label: string, min: number, max: number, step: number) => (
     <label className="flex items-center gap-3 text-sm">
-      <span className="w-12 shrink-0 text-slate-600">{label}</span>
+      <span className="w-16 shrink-0 text-slate-600">{label}</span>
       <input
         type="range"
         min={min}
         max={max}
         step={step}
-        value={settings[kind][dim]}
+        value={kind === 'weight' ? settings.weights[position][dim] : settings.base[dim]}
         className="min-w-0 flex-1 accent-blue-600"
         onChange={(e) => {
           const value = Number(e.target.value)
-          patch((s) => ({ ...s, [kind]: { ...s[kind], [dim]: value } }))
+          patch((s) =>
+            kind === 'weight'
+              ? { ...s, weights: { ...s.weights, [position]: { ...s.weights[position], [dim]: value } } }
+              : { ...s, base: { ...s.base, [dim]: value } },
+          )
         }}
       />
       <output className="w-10 text-right font-bold tabular-nums">
-        {kind === 'weight' ? settings.weight[dim].toFixed(1) : settings.base[dim]}
+        {kind === 'weight' ? settings.weights[position][dim].toFixed(1) : settings.base[dim]}
       </output>
     </label>
   )
-  const toggle = (key: 'liberoExclude' | 'excludeUnset', title: string, hint: string) => (
+  const toggle = (key: 'excludeUnset', title: string, hint: string) => (
     <label className="flex items-start gap-3">
       <input
         type="checkbox"
@@ -65,11 +71,31 @@ export default function SettingsTab({ settings, view, setState }: Props) {
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div>
               <h2 className="text-lg font-bold">六維權重與基準分</h2>
-              <p className="text-sm text-slate-600">權重只影響綜合評分；基準分會改變該項能力分數。</p>
+              <p className="text-sm text-slate-600">
+                權重依位置分開設定，只影響綜合評分，0 代表不計入；基準分所有位置共用，會改變該項能力分數。
+              </p>
+              <p className="text-sm text-slate-600">
+                發球、攻擊、攔網的次數會先換算成每局平均 × {REF_SETS} 局，再套用下列公式。
+              </p>
             </div>
             <button className="btn" onClick={() => patch(() => structuredClone(DEFAULT_SETTINGS))}>
               恢復預設值
             </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-3 sm:px-5" role="group" aria-label="設定權重的位置">
+            <span className="text-sm text-slate-600">調整哪個位置的權重</span>
+            {POSITIONS.map((p) => (
+              <button
+                key={p}
+                aria-pressed={p === position}
+                className={`rounded-full border px-3 py-1.5 text-sm ${
+                  p === position ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700'
+                }`}
+                onClick={() => setPosition(p)}
+              >
+                {p}
+              </button>
+            ))}
           </div>
           {DIMENSIONS.map((d) => (
             <fieldset key={d.key} className="border-t border-slate-200 px-4 py-4 sm:px-5">
@@ -83,7 +109,7 @@ export default function SettingsTab({ settings, view, setState }: Props) {
                 </span>
               </p>
               <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
-                {slider('weight', d.key, '權重', 0, 3, 0.1)}
+                {slider('weight', d.key, `${position}權重`, 0, 3, 0.1)}
                 {slider('base', d.key, '基準分', 20, 100, 1)}
               </div>
             </fieldset>
@@ -91,7 +117,6 @@ export default function SettingsTab({ settings, view, setState }: Props) {
         </section>
         <section className="panel space-y-4 p-4 sm:p-5">
           <h2 className="text-lg font-bold">綜合評分規則</h2>
-          {toggle('liberoExclude', '自由球員不計入發球與攔網', '雷達圖仍會顯示這兩項，卡片下方會加註說明。')}
           {toggle(
             'excludeUnset',
             '未舉球者不計入舉球',

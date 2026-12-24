@@ -35,7 +35,7 @@ interface Props {
 }
 
 export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Props) {
-  const { player, scores, overall, excluded, history, tracked, noTouch, few } = rated
+  const { player, scores, overall, excluded, history, tracked, noTouch, few, weightless } = rated
   const s = player.stats
   const raw = (d: Dim) => [
     ...(d === 'receive' && tracked.receive ? [`到位 ${s.receiveGood}`] : []),
@@ -46,8 +46,8 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
   const name = player.name || '未命名'
   // 所有比賽時以這位球員實際出賽的場次為準
   const basis = history
-    ? `${history.length} 場，共 ${history.reduce((n, h) => n + h.game.match.sets, 0)} 局`
-    : view.basis
+    ? `${history.length} 場，上場 ${rated.sets} 局`
+    : player.sets === undefined ? view.basis : `${view.basis}，上場 ${rated.sets} 局`
   const notesRef = useRef<HTMLDivElement>(null)
 
   // 評語較長時逐級縮小字級，避免超出卡片
@@ -64,10 +64,12 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
   }
   useLayoutEffect(fit)
 
+  const idle = noTouch.filter((d) => !weightless.includes(d))
   const remarks = [
-    excluded.includes('serve') && '發球與攔網（自由球員）',
-    noTouch.length > 0 && `${noTouch.map((d) => (d === 'receive' ? '接發' : '防守')).join('與')}（無紀錄）`,
-    excluded.includes('set') && '舉球（未舉球）',
+    weightless.length > 0 &&
+      `${DIMENSIONS.filter((d) => weightless.includes(d.key)).map((d) => d.label).join('、')}（依位置）`,
+    idle.length > 0 && `${idle.map((d) => (d === 'receive' ? '接發' : '防守')).join('、')}（無紀錄）`,
+    excluded.includes('set') && !weightless.includes('set') && '舉球（未舉球）',
   ].filter(Boolean)
 
   return (
@@ -105,7 +107,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
               記分表原始數據摘要
               {history && (
                 <span className="ml-2 text-[13px] font-normal text-[#64748B]">
-                  次數為 {history.length} 場合計，分數為各場平均
+                  次數為 {history.length} 場合計，分數以每局平均計算
                 </span>
               )}
             </h3>
@@ -123,7 +125,7 @@ export default function PlayerCard({ rated, team, view, onNote, onOverflow }: Pr
                 )}
                 {few.includes(d.key) && (
                   <span className="ml-auto rounded bg-[#FEF3C7] px-1.5 text-[12px] font-semibold text-[#92400E]">
-                    次數少
+                    資料少
                   </span>
                 )}
                 <span className={`font-bold ${few.includes(d.key) ? 'ml-2' : 'ml-auto'}`}>

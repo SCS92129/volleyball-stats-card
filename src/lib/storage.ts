@@ -1,5 +1,5 @@
 import { DIMENSIONS, POSITIONS, STAT_FIELDS, emptyStats } from './types'
-import type { AppState, DimScores, Game, Notes, Player, PlayerData, Store } from './types'
+import type { AppState, DimScores, Game, Notes, Player, PlayerData, Settings, Store } from './types'
 import type { SheetBackup } from './sheetStore'
 import { cleanCondition } from './condition'
 import { DEFAULT_SETTINGS } from './scoring'
@@ -37,6 +37,23 @@ function dims(raw: unknown, fallback: DimScores, max: number): DimScores {
   ) as DimScores
 }
 
+/** rev 3 起各位置有自己的權重；更早的共用權重乘上各位置預設值，保留使用者調整過的輕重 */
+const weights = (raw: any): Settings['weights'] => {
+  const shared = dims(raw?.weight, { serve: 1, attack: 1, receive: 1, defense: 1, block: 1, set: 1 }, 3)
+  return Object.fromEntries(
+    POSITIONS.map((pos) => {
+      const base = DEFAULT_SETTINGS.weights[pos]
+      if (raw?.rev >= 3) return [pos, dims(raw.weights?.[pos], base, 3)]
+      return [
+        pos,
+        Object.fromEntries(
+          DIMENSIONS.map(({ key }) => [key, Math.min(3, Math.round(base[key] * shared[key] * 10) / 10)]),
+        ),
+      ]
+    }),
+  ) as Settings['weights']
+}
+
 const cleanNotes = (raw: any): Partial<Notes> =>
   Object.fromEntries(
     ['strength', 'weakness', 'training'].filter((k) => typeof raw?.[k] === 'string').map((k) => [k, raw[k]]),
@@ -54,7 +71,7 @@ export function sanitize(raw: any): AppState {
     },
     settings: {
       base: dims(raw.settings?.base, DEFAULT_SETTINGS.base, 100),
-      weight: dims(raw.settings?.weight, DEFAULT_SETTINGS.weight, 3),
+      weights: weights(raw.settings),
       offCredit: Math.min(100, int(raw.settings?.offCredit, DEFAULT_SETTINGS.offCredit)),
       // rev 2 起預設不計入未舉球者；更早的設定轉換一次，之後依使用者的選擇
       excludeUnset:
@@ -62,10 +79,10 @@ export function sanitize(raw: any): AppState {
           ? raw.settings.excludeUnset
           : DEFAULT_SETTINGS.excludeUnset,
       rev: DEFAULT_SETTINGS.rev,
-      liberoExclude: raw.settings?.liberoExclude ?? DEFAULT_SETTINGS.liberoExclude,
     },
     players: raw.players.map((p: any): Player => {
       const condition = cleanCondition(p?.condition)
+      const sets = int(p?.sets)
       return {
         id: str(p?.id) || newId(),
         number: str(p?.number),
@@ -74,6 +91,7 @@ export function sanitize(raw: any): AppState {
         starter: Boolean(p?.starter),
         notes: cleanNotes(p?.notes),
         stats: Object.fromEntries(STAT_FIELDS.map((f) => [f.key, int(p?.stats?.[f.key])])) as Player['stats'],
+        ...(sets > 0 && { sets }),
         ...(condition && { condition }),
       }
     }),
@@ -84,11 +102,11 @@ export const today = () => new Date().toLocaleDateString('sv-SE')
 
 export const newGame = (data: Omit<Game, 'id'>): Game => ({ id: newId().replace('p-', 'g-'), ...data })
 
-/** 開新比賽時沿用名單與先發，次數歸零，評語與當天狀態清空 */
+/** 開新比賽時沿用名單與先發，次數歸零，評語、上場局數與當天狀態清空 */
 export const nextGame = ({ match, players }: Game): Game =>
   newGame({
     match: { ...match, opponent: '', date: today() },
-    players: players.map(({ condition: _, ...p }) => ({ ...p, stats: emptyStats(), notes: {} })),
+    players: players.map(({ condition: _, sets: __, ...p }) => ({ ...p, stats: emptyStats(), notes: {} })),
   })
 
 const storeFrom = ({ match, players, settings }: AppState): Store => {

@@ -1,6 +1,6 @@
 import { DIMENSIONS } from '../lib/types'
 import type { Dim, DimScores } from '../lib/types'
-import { FEW, diffColor, formatDiff } from '../lib/scoring'
+import { diffColor, formatDiff } from '../lib/scoring'
 
 const R = 140
 // 四周預留標籤空間：左右 119、上下 60 單位，最長的「100 (+80)」也放得下
@@ -24,14 +24,14 @@ interface Props {
   name: string
   /** 沒有觸球紀錄的項目：不顯示分數與差距 */
   noTouch?: Dim[]
-  /** 次數少的項目，名稱後加 * */
+  /** 資料少的項目，名稱後加 * */
   few?: Dim[]
   /** 精簡版：放大字級、不顯示差距與刻度文字 */
   compact?: boolean
 }
 
 export default function RadarChart({ scores, average, name, compact, noTouch = [], few = [] }: Props) {
-  const summary = DIMENSIONS.map((d) => `${d.label} ${noTouch.includes(d.key) ? '無紀錄' : scores[d.key]}（平均 ${average[d.key]}${few.includes(d.key) ? '，次數少' : ''}）`).join('、')
+  const summary = DIMENSIONS.map((d) => `${d.label} ${noTouch.includes(d.key) ? '無紀錄' : scores[d.key]}（平均 ${average[d.key]}${few.includes(d.key) ? '，資料少' : ''}）`).join('、')
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
@@ -127,7 +127,7 @@ export function RadarLegend({ name, few }: { name: string; few?: boolean }) {
         </svg>
         {name}
       </span>
-      {few && <span>* 不到 {FEW} 次，僅供參考</span>}
+      {few && <span>* 資料少，僅供參考</span>}
     </div>
   )
 }

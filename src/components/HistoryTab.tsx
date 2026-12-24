@@ -38,7 +38,7 @@ export default function HistoryTab({ store, setStore, onNewGame }: Props) {
   }
   // 日期新到舊；同一天則較晚建立的在前
   const games = store.games
-    .map((game, index) => ({ game, index, team: rateTeam(game.players, store.settings) }))
+    .map((game, index) => ({ game, index, team: rateTeam(game.players, store.settings, game.match.sets) }))
     .sort((a, b) => b.game.match.date.localeCompare(a.game.match.date) || b.index - a.index)
 
   const open = (id: string, tab: string) => {

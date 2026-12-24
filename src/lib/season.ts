@@ -1,8 +1,8 @@
-import { DIMENSIONS, STAT_FIELDS, emptyStats } from './types'
+import { STAT_FIELDS, emptyStats } from './types'
 import type { Dim, DimScores, Game, Player, Store } from './types'
 import {
-  FEW, NO_TOUCH_SCORE, PASS_DIMS, clamp, dimScores, excludedDims, fewDims, hasRecord, hasSet, overallScore, passRate,
-  ratePlayer, summarize, touches, trackedIn, rateTeam,
+  FEW, NO_TOUCH_SCORE, PASS_DIMS, clamp, dimScores, excludedDims, fewDims, hasRecord, overallScore, passRate,
+  ratePlayer, rateTeam, setsPlayed, summarize, touches, trackedIn, weightlessDims,
 } from './scoring'
 import type { PassDim, Rated, TeamRating, Tracked } from './scoring'
 import { playerKey } from './csv'
@@ -17,10 +17,16 @@ export const newestFirst = (games: Game[]) =>
 
 export const gameLabel = ({ match }: Game) => `${match.date || '未填日期'} VS. ${match.opponent || '未填對手'}`
 
+/** 先發參考：場次足夠才列入比較、視為差不多的分差、近況採計的場數 */
+export const ENOUGH_GAMES = 3
+export const CLOSE = 5
+export const RECENT_GAMES = 3
+export const enoughData = (r: Rated) => (r.history?.length ?? 0) >= ENOUGH_GAMES
+
 /**
- * 所有比賽的能力分數＝各場分數的平均。
- * 不能把次數加總後直接套公式：得失分會隨場次累積，幾場之後就全部頂到 100 或 20。
- * 舉球本來就是比率，因此用全部場次的到位率，沒舉球的場次不會把分數拉向基準分。
+ * 所有比賽的發球、攻擊、攔網：次數與上場局數各自加總，再以每局平均套公式。
+ * 不能只加總次數：得失分會隨場次累積，幾場之後就全部頂到 100 或 20。
+ * 舉球本來就是比率，因此用全部場次的到位率。
  * 接發與防守同理：有到位紀錄的場次合併計算比率，再與沒有到位紀錄的舊場次依場數平均。
  */
 export function rateSeason({ games, settings, season }: Store): TeamRating {
@@ -47,18 +53,22 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
       notes: season.notes[key] ?? {},
       starter: false,
     }
+    const total = played.reduce((n, { game, player: p }) => n + setsPlayed(p, game.match.sets), 0)
     const history = played.map(({ game, player: p }) => {
-      const { scores, overall, noTouch, few } = ratePlayer(p, settings, trackedBy.get(game)!)
-      return { game, scores, overall, noTouch, few, condition: p.condition }
+      const { scores, overall, noTouch, few, sets } = ratePlayer(p, settings, trackedBy.get(game)!, game.match.sets)
+      return { game, scores, overall, noTouch, few, sets, condition: p.condition }
     })
     const isTracked = (d: PassDim) => played.some(({ game }) => trackedBy.get(game)![d])
     const tracked: Tracked = { receive: isTracked('receive'), defense: isTracked('defense') }
     // 只計有到位紀錄的場次，與比率採用的次數一致
-    const few = PASS_DIMS.filter((d) => {
+    const fewTouches = PASS_DIMS.filter((d) => {
       const n = played.reduce((sum, { game, player: p }) => sum + (trackedBy.get(game)![d] ? touches(p, d) : 0), 0)
       return n > 0 && n < FEW
-    }) as Dim[]
-    if (fewDims(player, tracked).includes('set')) few.push('set')
+    })
+    const few: Dim[] = [
+      ...fewTouches,
+      ...fewDims(player, tracked, total).filter((d) => d !== 'receive' && d !== 'defense'),
+    ]
     const passScore = (d: PassDim): number | null => {
       const legacy = history.filter(({ game }) => !trackedBy.get(game)![d]).map((h) => h.scores[d])
       const counted = played.filter(({ game, player: p }) => trackedBy.get(game)![d] && touches(p, d))
@@ -72,22 +82,19 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
     }
     const pass = { receive: passScore('receive'), defense: passScore('defense') }
     const noTouch = PASS_DIMS.filter((d) => pass[d] === null)
-    const scores = Object.fromEntries(
-      DIMENSIONS.map(({ key: d }) => [
-        d,
-        d === 'receive' || d === 'defense'
-          ? (pass[d] ?? NO_TOUCH_SCORE)
-          : d === 'set' && hasSet(player)
-            ? dimScores(player, settings).set
-            : Math.round(history.reduce((n, h) => n + h.scores[d], 0) / history.length),
-      ]),
-    ) as DimScores
+    const scores: DimScores = {
+      ...dimScores(player, settings, tracked, total),
+      receive: pass.receive ?? NO_TOUCH_SCORE,
+      defense: pass.defense ?? NO_TOUCH_SCORE,
+    }
     const excluded = excludedDims(player, settings, noTouch)
     return {
       player,
       scores,
       overall: overallScore(player, settings, scores, excluded),
       excluded,
+      weightless: weightlessDims(player, settings),
+      sets: total,
       tracked,
       noTouch,
       few,
@@ -99,6 +106,7 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
     return {
       ...rate(key, played),
       ...(well.length < played.length && { normal: well.length ? rate(key, well) : null }),
+      ...(played.length > RECENT_GAMES && { recent: rate(key, played.slice(0, RECENT_GAMES)) }),
     }
   })
 
@@ -149,7 +157,7 @@ export function buildView(store: Store, scope: Scope): View {
       label: gameLabel(game),
       basis: `${match.sets} 局`,
       fileLabel: match.date || '未填日期',
-      rating: rateTeam(game.players, store.settings),
+      rating: rateTeam(game.players, store.settings, match.sets),
     }
   }
   const played = store.games.filter((g) => g.players.some(hasRecord))

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DIMENSIONS, STAT_FIELDS } from '../lib/types'
 import type { Player } from '../lib/types'
 import { conditionText } from '../lib/condition'
-import { FEW } from '../lib/scoring'
+import { FEW_NOTE } from '../lib/scoring'
 import type { Rated, TeamRating } from '../lib/scoring'
 import { MAX_STARTERS } from '../lib/storage'
 import type { View } from '../lib/season'
@@ -118,8 +118,8 @@ function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
           <h2 className="text-lg font-bold">全隊數據排名</h2>
           <p className="text-sm text-slate-600">
             點選欄位名稱，依該項由高到低排名。
-            {!raw && rows.some((r) => r.few.length > 0) && `* 代表不到 ${FEW} 次，僅供參考。`}
-            {season && (raw ? '次數為各場合計。' : '能力分數為各場平均，犯規為合計。')}
+            {!raw && rows.some((r) => r.few.length > 0) && `* 代表${FEW_NOTE}，僅供參考。`}
+            {season && (raw ? '次數為各場合計。' : '能力分數以每局平均計算，犯規為合計。')}
             {hasNormal && '「狀態正常時」只計當天狀態正常的場次，場次少時僅供參考。'}
           </p>
         </div>

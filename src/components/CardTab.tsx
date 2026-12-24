@@ -3,7 +3,7 @@ import JSZip from 'jszip'
 import { DIMENSIONS } from '../lib/types'
 import type { NoteKey, Notes, Player } from '../lib/types'
 import { conditionHint, conditionText } from '../lib/condition'
-import { FEW } from '../lib/scoring'
+import { FEW_NOTE } from '../lib/scoring'
 import type { Rated } from '../lib/scoring'
 import { gameLabel } from '../lib/season'
 import type { View } from '../lib/season'
@@ -177,6 +177,9 @@ function GameScores({ rated }: { rated: Rated }) {
               <tr key={h.game.id} className="border-t border-slate-200">
                 <td className="px-4 py-2.5 text-left sm:px-5">
                   {gameLabel(h.game)}
+                  <span className="ml-2 font-normal text-slate-500">
+                    {h.sets}／{h.game.match.sets} 局
+                  </span>
                   {h.condition && (
                     <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
                       {conditionText(h.condition)}
@@ -218,7 +221,7 @@ function GameScores({ rated }: { rated: Rated }) {
         </table>
       </div>
       <p className="border-t border-slate-200 px-4 py-3 text-sm text-slate-600 sm:px-5">
-        各項為出賽場次的平均；舉球以及有記到位的接發、防守，以全部場次合計的比率計算。「－」代表沒有觸球紀錄，* 代表不到 {FEW} 次、僅供參考。綜合評分再由這六項算出。
+        「所有比賽」的發球、攻擊、攔網以全部上場局數的每局平均計算；舉球以及有記到位的接發、防守，以全部場次合計的比率計算。「－」代表沒有觸球紀錄，* 代表{FEW_NOTE}，僅供參考。綜合評分再由這六項算出。
         {rated.normal !== undefined &&
           (rated.normal
             ? '兩種平均的差距可能與身體狀態有關；正常與不舒服的場次各滿 3 場再比較較可靠。'

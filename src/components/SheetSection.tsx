@@ -10,7 +10,7 @@ import type { SheetFile } from '../lib/sheetStore'
 
 export interface SheetResult {
   /** 既有球員以 id 對應；新球員的 id 不在名單內 */
-  totals: { id: string; number: string; name: string; stats: Stats }[]
+  totals: { id: string; number: string; name: string; stats: Stats; playedSets?: number }[]
   sets: number
 }
 
@@ -120,7 +120,9 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
       if (!mine.length) return []
       const stats = emptyStats()
       for (const r of mine) r.layout.fields.forEach((k, i) => (stats[k] += r.counts[i]))
-      return [{ id: p.id, number: p.number, name: p.name, stats }]
+      // 那一局有任何紀錄就算上場
+      const playedSets = new Set(mine.filter((r) => r.counts.some((n) => n > 0)).map((r) => r.set)).size
+      return [{ id: p.id, number: p.number, name: p.name, stats, playedSets: playedSets || undefined }]
     })
     if (!totals.length) {
       setMessage({ text: '所有列都設為不匯入，沒有資料可以填入。', error: true })
@@ -135,7 +137,7 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
     const sets = new Set(rows.filter((r) => r.who !== SKIP).map((r) => r.set)).size
     onApply({ totals, sets })
     setRows(undefined)
-    setMessage({ text: `已填入 ${sets} 局、${totals.length} 位球員的合計次數，可在下方表格繼續修改。` })
+    setMessage({ text: `已填入 ${sets} 局、${totals.length} 位球員的合計次數。上場局數依「那一局有沒有紀錄」判斷，請在下方表格核對。` })
   }
 
   return (

@@ -7,6 +7,7 @@ import type { Scope } from './lib/season'
 import InputTab from './components/InputTab'
 import TeamTab from './components/TeamTab'
 import CardTab from './components/CardTab'
+import StarterTab from './components/StarterTab'
 import HistoryTab from './components/HistoryTab'
 import SettingsTab from './components/SettingsTab'
 
@@ -14,6 +15,7 @@ const TABS = [
   { id: 'input', label: '數據輸入' },
   { id: 'team', label: '全隊總覽' },
   { id: 'card', label: '個人分析卡' },
+  { id: 'starter', label: '先發參考' },
   { id: 'history', label: '比賽紀錄' },
   { id: 'settings', label: '評分設定' },
 ] as const
@@ -57,8 +59,10 @@ export default function App() {
   const [tab, setTab] = useState(tabFromHash)
   const [saved, setSaved] = useState(true)
   const [scope, setScope] = useState<Scope>('game')
-  const view = useMemo(() => buildView(store, scope), [store, scope])
-  const conflicts = scope === 'all' ? nameConflicts(view.rating.rated) : []
+  // 先發參考固定使用所有比賽
+  const viewScope = tab === 'starter' ? 'all' : scope
+  const view = useMemo(() => buildView(store, viewScope), [store, viewScope])
+  const conflicts = viewScope === 'all' ? nameConflicts(view.rating.rated) : []
 
   const patchPlayer = (id: string, f: (p: Player) => Player) =>
     setState((s) => ({ ...s, players: s.players.map((p) => (p.id === id ? f(p) : p)) }))
@@ -99,6 +103,7 @@ export default function App() {
 
   const { match } = state
   const scoped = tab === 'team' || tab === 'card' || tab === 'settings'
+  const rating = scoped || tab === 'starter'
   return (
     <>
       <header className="sticky top-0 z-30 border-b-4 border-blue-600 bg-slate-900 text-white">
@@ -106,7 +111,7 @@ export default function App() {
           <div className="min-w-0 md:py-3">
             <h1 className="truncate font-bold sm:text-lg">{match.team || '球隊'}｜球員個人能力分析系統</h1>
             <p className="truncate text-xs text-slate-300">
-              {scoped ? `${view.label} ｜ ${view.basis}` : `${gameLabel(game)} ｜ ${match.sets} 局`}
+              {rating ? `${view.label} ｜ ${view.basis}` : `${gameLabel(game)} ｜ ${match.sets} 局`}
             </p>
           </div>
           <nav aria-label="主要功能" className="-mx-2 flex md:mx-0 md:ml-auto md:self-stretch">
@@ -115,7 +120,7 @@ export default function App() {
                 key={t.id}
                 href={`#${t.id}`}
                 aria-current={tab === t.id ? 'page' : undefined}
-                className={`flex flex-1 items-center justify-center px-1 py-3 text-[13px] whitespace-nowrap sm:text-sm md:px-4 ${
+                className={`flex flex-1 items-center justify-center px-0.5 py-3 text-xs whitespace-nowrap sm:text-sm md:px-3 lg:px-4 ${
                   tab === t.id ? 'bg-blue-600 font-bold text-white' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -133,7 +138,7 @@ export default function App() {
           </p>
         )}
         {scoped && <ScopeBar store={store} scope={scope} setScope={setScope} setStore={setStore} />}
-        {scoped && conflicts.length > 0 && (
+        {rating && conflicts.length > 0 && (
           <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
             同一背號有不同姓名，目前視為不同球員（{conflicts.join('；')}）。如果是同一人，請到「數據輸入」把姓名改成一致。
           </p>
@@ -153,11 +158,13 @@ export default function App() {
           <SettingsTab settings={state.settings} view={view} setState={setState} />
         ) : !view.rating.rated.length ? (
           <div className="panel p-10 text-center">
-            <p className="mb-4 text-slate-600">{scope === 'all' ? '還沒有任何比賽數據。' : '這場比賽還沒有數據。'}</p>
+            <p className="mb-4 text-slate-600">{viewScope === 'all' ? '還沒有任何比賽數據。' : '這場比賽還沒有數據。'}</p>
             <a className="btn btn-primary" href="#input">
               前往數據輸入
             </a>
           </div>
+        ) : tab === 'starter' ? (
+          <StarterTab view={view} />
         ) : tab === 'team' ? (
           <TeamTab view={view} onToggleStarter={toggleStarter} />
         ) : (
@@ -209,7 +216,7 @@ function ScopeBar({ store, scope, setScope, setStore }: ScopeBarProps) {
           ))}
         </select>
       ) : (
-        <p className="text-sm text-slate-600">每位球員的分數為其出賽場次的平均。</p>
+        <p className="text-sm text-slate-600">每位球員的分數以全部上場局數的每局平均計算。</p>
       )}
     </div>
   )

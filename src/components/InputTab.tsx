@@ -3,6 +3,7 @@ import { POSITIONS, STAT_FIELDS } from '../lib/types'
 import type { AppState, Match, Player, PlayerData, Position } from '../lib/types'
 import { decodeCsv, parseCsv, playerKey, templateCsv, toCsv } from '../lib/csv'
 import type { CsvResult } from '../lib/csv'
+import { hasRecord, setsPlayed } from '../lib/scoring'
 import { MAX_STARTERS, newPlayer } from '../lib/storage'
 import { sampleState } from '../lib/sample'
 import { LEVELS, PARTS } from '../lib/condition'
@@ -59,14 +60,17 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
       const incoming = new Map(result.players.map((p) => [playerKey(p), p]))
       const players = s.players.map((p) => {
         const add = incoming.get(playerKey(p))
-        if (!add) return p
+        // 合計局數會變多，先把「打滿」換成實際數字
+        const own = hasRecord(p) ? setsPlayed(p, s.match.sets) : 0
+        if (!add) return own ? { ...p, sets: own } : p
         incoming.delete(playerKey(p))
         const stats = { ...p.stats }
         for (const f of STAT_FIELDS) stats[f.key] += add.stats[f.key]
-        return { ...p, stats }
+        return { ...p, stats, sets: own + (hasRecord(add) ? (add.sets ?? sets) : 0) || undefined }
       })
       let starters = players.filter((p) => p.starter).length
-      for (const p of incoming.values()) players.push(newPlayer(p, starters++ < MAX_STARTERS))
+      for (const p of incoming.values())
+        players.push(newPlayer({ ...p, sets: p.sets ?? sets }, starters++ < MAX_STARTERS))
       return { ...s, match: { ...s.match, sets: s.match.sets + sets }, players }
     })
     setPending(null)
@@ -76,12 +80,12 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
     setState((s) => {
       const players = s.players.map((p) => {
         const t = totals.find((x) => x.id === p.id)
-        return t ? { ...p, stats: t.stats } : p
+        return t ? { ...p, stats: t.stats, sets: t.playedSets } : p
       })
       let starters = players.filter((p) => p.starter).length
-      for (const { id, number, name, stats } of totals) {
+      for (const { id, number, name, stats, playedSets } of totals) {
         if (!s.players.some((p) => p.id === id))
-          players.push(newPlayer({ number, name, stats }, starters++ < MAX_STARTERS))
+          players.push(newPlayer({ number, name, stats, sets: playedSets }, starters++ < MAX_STARTERS))
       }
       return { ...s, match: { ...s.match, sets }, players }
     })
@@ -148,6 +152,9 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
             <h2 className="text-lg font-bold">球員數據</h2>
             <p className="text-sm text-slate-600">
               填入這場比賽全部局數的合計次數。整列都是 0 的球員視為未出賽，不列入評分。
+            </p>
+            <p className="mt-1 text-sm text-slate-600">
+              「上場局數」空白代表打滿整場；沒有打滿的球員請填實際局數，分數會以每局平均計算。
             </p>
             <p className="mt-1 text-sm text-slate-600">
               「當天狀態」請由球員自願提供，不影響分數，也不會出現在下載的分析卡與 CSV；完整備份檔會包含，請勿傳到群組。
@@ -255,6 +262,7 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
                 </th>
                 <th rowSpan={2} className="px-2">姓名</th>
                 <th rowSpan={2} className="px-2">位置</th>
+                <th rowSpan={2} className="px-2">上場局數</th>
                 <th rowSpan={2} className="px-2">當天狀態</th>
                 {GROUPS.map((g) => (
                   <th
@@ -318,6 +326,20 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
                         <option key={pos}>{pos}</option>
                       ))}
                     </select>
+                  </td>
+                  <td className="p-1 text-center">
+                    <input
+                      aria-label={`#${p.number} 上場局數`}
+                      inputMode="numeric"
+                      className="field w-14 px-1 text-center tabular-nums"
+                      placeholder={String(match.sets)}
+                      value={p.sets === undefined ? '' : Math.min(p.sets, match.sets)}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => {
+                        const n = Math.min(Number(digits(e.target.value).slice(0, 2)), match.sets)
+                        patchPlayer(p.id, (x) => ({ ...x, sets: n || undefined }))
+                      }}
+                    />
                   </td>
                   <td className="p-1">
                     <ConditionCell player={p} onChange={(condition) => patchPlayer(p.id, (x) => ({ ...x, condition }))} />
