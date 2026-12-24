@@ -34,7 +34,7 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
     }
   }
 
-  const rated = [...groups].map(([key, played]) => {
+  const rate = (key: string, played: { game: Game; player: Player }[]) => {
     const { number, name, position } = played[0].player
     const stats = emptyStats()
     for (const { player } of played) for (const f of STAT_FIELDS) stats[f.key] += player.stats[f.key]
@@ -49,7 +49,7 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
     }
     const history = played.map(({ game, player: p }) => {
       const { scores, overall, noTouch, few } = ratePlayer(p, settings, trackedBy.get(game)!)
-      return { game, scores, overall, noTouch, few }
+      return { game, scores, overall, noTouch, few, condition: p.condition }
     })
     const isTracked = (d: PassDim) => played.some(({ game }) => trackedBy.get(game)![d])
     const tracked: Tracked = { receive: isTracked('receive'), defense: isTracked('defense') }
@@ -65,9 +65,9 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
       if (!legacy.length && !counted.length) return null
       const pooled = emptyStats()
       for (const { player: p } of counted) for (const f of STAT_FIELDS) pooled[f.key] += p.stats[f.key]
-      const rate = counted.length ? clamp(passRate({ ...player, stats: pooled }, d, settings.offCredit)) : 0
+      const ratio = counted.length ? clamp(passRate({ ...player, stats: pooled }, d, settings.offCredit)) : 0
       return Math.round(
-        (rate * counted.length + legacy.reduce((n, v) => n + v, 0)) / (counted.length + legacy.length),
+        (ratio * counted.length + legacy.reduce((n, v) => n + v, 0)) / (counted.length + legacy.length),
       )
     }
     const pass = { receive: passScore('receive'), defense: passScore('defense') }
@@ -92,6 +92,13 @@ export function rateSeason({ games, settings, season }: Store): TeamRating {
       noTouch,
       few,
       history,
+    }
+  }
+  const rated = [...groups].map(([key, played]) => {
+    const well = played.filter(({ player }) => !player.condition)
+    return {
+      ...rate(key, played),
+      ...(well.length < played.length && { normal: well.length ? rate(key, well) : null }),
     }
   })
 

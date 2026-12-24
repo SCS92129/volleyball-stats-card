@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { DIMENSIONS, STAT_FIELDS } from '../lib/types'
 import type { Player } from '../lib/types'
+import { conditionText } from '../lib/condition'
 import { FEW } from '../lib/scoring'
 import type { Rated, TeamRating } from '../lib/scoring'
 import { MAX_STARTERS } from '../lib/storage'
@@ -84,6 +85,12 @@ const SCORE_COLUMNS: Column[] = [
   ...DIMENSIONS.map((d) => ({ key: d.key, label: d.label, value: (r: Rated) => (r.noTouch.includes(d.key) ? -1 : r.scores[d.key]), empty: (r: Rated) => r.noTouch.includes(d.key), few: (r: Rated) => r.few.includes(d.key) })),
   { key: 'foul', label: '犯規失分', value: (r) => r.player.stats.foul },
 ]
+const NORMAL_COLUMN: Column = {
+  key: 'normal',
+  label: '狀態正常時',
+  value: (r) => (r.normal === null ? -1 : (r.normal ?? r).overall),
+  empty: (r) => r.normal === null,
+}
 const RAW_COLUMNS: Column[] = STAT_FIELDS.map((f) => ({
   key: f.key,
   label: f.label,
@@ -93,7 +100,12 @@ const RAW_COLUMNS: Column[] = STAT_FIELDS.map((f) => ({
 function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
   const [raw, setRaw] = useState(false)
   const [sortKey, setSortKey] = useState('overall')
-  const columns = raw ? RAW_COLUMNS : SCORE_COLUMNS
+  const hasNormal = !raw && team.rated.some((r) => r.normal !== undefined)
+  const columns = raw
+    ? RAW_COLUMNS
+    : hasNormal
+      ? [SCORE_COLUMNS[0], NORMAL_COLUMN, ...SCORE_COLUMNS.slice(1)]
+      : SCORE_COLUMNS
   const sort = columns.find((c) => c.key === sortKey) ?? columns[0]
   const rows = [...team.rated].sort((a, b) => sort.value(b) - sort.value(a))
   // 同分同名次
@@ -108,6 +120,7 @@ function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
             點選欄位名稱，依該項由高到低排名。
             {!raw && rows.some((r) => r.few.length > 0) && `* 代表不到 ${FEW} 次，僅供參考。`}
             {season && (raw ? '次數為各場合計。' : '能力分數為各場平均，犯規為合計。')}
+            {hasNormal && '「狀態正常時」只計當天狀態正常的場次，場次少時僅供參考。'}
           </p>
         </div>
         <div className="flex rounded-lg border border-slate-300 p-0.5" role="group" aria-label="數據類型">
@@ -153,6 +166,11 @@ function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
                 <td className="px-3 py-2.5 font-bold">{rank(r)}</td>
                 <td className="px-3 text-left font-medium">
                   #{r.player.number || '－'} {r.player.name || '未命名'}
+                  {r.player.condition && (
+                    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
+                      {conditionText(r.player.condition)}
+                    </span>
+                  )}
                 </td>
                 <td className="px-3 text-slate-600">{r.player.position}</td>
                 {season && <td className="px-3 text-slate-600">{r.history?.length} 場</td>}
@@ -170,6 +188,7 @@ function Ranking({ team, season }: { team: TeamRating; season: boolean }) {
                   全隊平均
                 </td>
                 <td className="px-3">{team.overall}</td>
+                {hasNormal && <td>－</td>}
                 {DIMENSIONS.map((d) => (
                   <td key={d.key}>{team.average[d.key]}</td>
                 ))}

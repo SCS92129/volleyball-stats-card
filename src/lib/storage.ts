@@ -1,6 +1,7 @@
 import { DIMENSIONS, POSITIONS, STAT_FIELDS, emptyStats } from './types'
 import type { AppState, DimScores, Game, Notes, Player, PlayerData, Store } from './types'
 import type { SheetBackup } from './sheetStore'
+import { cleanCondition } from './condition'
 import { DEFAULT_SETTINGS } from './scoring'
 import { sampleState } from './sample'
 
@@ -63,15 +64,19 @@ export function sanitize(raw: any): AppState {
       rev: DEFAULT_SETTINGS.rev,
       liberoExclude: raw.settings?.liberoExclude ?? DEFAULT_SETTINGS.liberoExclude,
     },
-    players: raw.players.map((p: any): Player => ({
-      id: str(p?.id) || newId(),
-      number: str(p?.number),
-      name: str(p?.name),
-      position: POSITIONS.includes(p?.position) ? p.position : '大砲',
-      starter: Boolean(p?.starter),
-      notes: cleanNotes(p?.notes),
-      stats: Object.fromEntries(STAT_FIELDS.map((f) => [f.key, int(p?.stats?.[f.key])])) as Player['stats'],
-    })),
+    players: raw.players.map((p: any): Player => {
+      const condition = cleanCondition(p?.condition)
+      return {
+        id: str(p?.id) || newId(),
+        number: str(p?.number),
+        name: str(p?.name),
+        position: POSITIONS.includes(p?.position) ? p.position : '大砲',
+        starter: Boolean(p?.starter),
+        notes: cleanNotes(p?.notes),
+        stats: Object.fromEntries(STAT_FIELDS.map((f) => [f.key, int(p?.stats?.[f.key])])) as Player['stats'],
+        ...(condition && { condition }),
+      }
+    }),
   }
 }
 
@@ -79,11 +84,11 @@ export const today = () => new Date().toLocaleDateString('sv-SE')
 
 export const newGame = (data: Omit<Game, 'id'>): Game => ({ id: newId().replace('p-', 'g-'), ...data })
 
-/** 開新比賽時沿用名單與先發，次數歸零、評語清空 */
+/** 開新比賽時沿用名單與先發，次數歸零，評語與當天狀態清空 */
 export const nextGame = ({ match, players }: Game): Game =>
   newGame({
     match: { ...match, opponent: '', date: today() },
-    players: players.map((p) => ({ ...p, stats: emptyStats(), notes: {} })),
+    players: players.map(({ condition: _, ...p }) => ({ ...p, stats: emptyStats(), notes: {} })),
   })
 
 const storeFrom = ({ match, players, settings }: AppState): Store => {

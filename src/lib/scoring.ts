@@ -1,4 +1,5 @@
 import { DIMENSIONS } from './types'
+import type { Condition } from './condition'
 import type { Dim, DimScores, Game, Player, PlayerData, Settings } from './types'
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -101,7 +102,9 @@ export interface Rated {
   /** 次數少、分數僅供參考的項目 */
   few: Dim[]
   /** 只有「所有比賽」才有：出賽的各場，由新到舊 */
-  history?: { game: Game; scores: DimScores; overall: number; noTouch: Dim[]; few: Dim[] }[]
+  history?: { game: Game; scores: DimScores; overall: number; noTouch: Dim[]; few: Dim[]; condition?: Condition }[]
+  /** 有狀態不佳的場次時才有：只計狀態正常場次的評分；全部場次都不佳時為 null */
+  normal?: Rated | null
 }
 export interface TeamRating {
   rated: Rated[]

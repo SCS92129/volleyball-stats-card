@@ -2,6 +2,7 @@ import { useState } from 'react'
 import JSZip from 'jszip'
 import { DIMENSIONS } from '../lib/types'
 import type { NoteKey, Notes, Player } from '../lib/types'
+import { conditionHint, conditionText } from '../lib/condition'
 import { FEW } from '../lib/scoring'
 import type { Rated } from '../lib/scoring'
 import { gameLabel } from '../lib/season'
@@ -113,6 +114,13 @@ export default function CardTab({ view, onNotes }: Props) {
           <p className="text-sm text-red-700">評語超出卡片範圍，匯出時後段會被截掉，請縮短文字。</p>
         )}
 
+        {player.condition && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <span className="font-bold">當天狀態：{conditionText(player.condition)}。</span>
+            {conditionHint(player, current.excluded)}
+            <span className="block text-xs">這段提醒只在網站上顯示，不會出現在下載的圖片。</span>
+          </p>
+        )}
         <ScaledCard>
           <PlayerCard
             key={player.id}
@@ -167,7 +175,14 @@ function GameScores({ rated }: { rated: Rated }) {
           <tbody>
             {rated.history?.map((h) => (
               <tr key={h.game.id} className="border-t border-slate-200">
-                <td className="px-4 py-2.5 text-left sm:px-5">{gameLabel(h.game)}</td>
+                <td className="px-4 py-2.5 text-left sm:px-5">
+                  {gameLabel(h.game)}
+                  {h.condition && (
+                    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
+                      {conditionText(h.condition)}
+                    </span>
+                  )}
+                </td>
                 <td className="px-3 font-bold">{h.overall}</td>
                 {DIMENSIONS.map((d) => (
                   <td key={d.key} className="px-3">
@@ -187,11 +202,27 @@ function GameScores({ rated }: { rated: Rated }) {
                 </td>
               ))}
             </tr>
+            {rated.normal && (
+              <tr className="border-t border-slate-200 bg-slate-50">
+                <td className="px-4 py-2.5 text-left sm:px-5">狀態正常的場次（{rated.normal.history?.length} 場）</td>
+                <td className="px-3 font-bold">{rated.normal.overall}</td>
+                {DIMENSIONS.map((d) => (
+                  <td key={d.key} className="px-3">
+                    {rated.normal!.noTouch.includes(d.key) ? '－' : rated.normal!.scores[d.key]}
+                    {rated.normal!.few.includes(d.key) && <span className="text-amber-700">*</span>}
+                  </td>
+                ))}
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
       <p className="border-t border-slate-200 px-4 py-3 text-sm text-slate-600 sm:px-5">
         各項為出賽場次的平均；舉球以及有記到位的接發、防守，以全部場次合計的比率計算。「－」代表沒有觸球紀錄，* 代表不到 {FEW} 次、僅供參考。綜合評分再由這六項算出。
+        {rated.normal !== undefined &&
+          (rated.normal
+            ? '兩種平均的差距可能與身體狀態有關；正常與不舒服的場次各滿 3 場再比較較可靠。'
+            : '目前沒有狀態正常的場次可以比較。')}
       </p>
     </section>
   )

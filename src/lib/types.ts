@@ -1,3 +1,5 @@
+import type { Condition } from './condition'
+
 export const POSITIONS = ['大砲', '攔中', '舉球', '輔舉', '自由'] as const
 export type Position = (typeof POSITIONS)[number]
 
@@ -53,6 +55,8 @@ export interface Player extends PlayerData {
   starter: boolean
   /** 只存教練改過的段落，其餘由系統依數據產生 */
   notes: Partial<Notes>
+  /** 當天身體狀態，不影響分數；沒有代表正常 */
+  condition?: Condition
 }
 
 export interface Match {

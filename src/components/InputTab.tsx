@@ -5,6 +5,8 @@ import { decodeCsv, parseCsv, playerKey, templateCsv, toCsv } from '../lib/csv'
 import type { CsvResult } from '../lib/csv'
 import { MAX_STARTERS, newPlayer } from '../lib/storage'
 import { sampleState } from '../lib/sample'
+import { LEVELS, PARTS } from '../lib/condition'
+import type { Level } from '../lib/condition'
 import SheetSection from './SheetSection'
 import type { SheetResult } from './SheetSection'
 import { download, safeName } from '../lib/export'
@@ -47,7 +49,11 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
         return {
           ...s,
           match: { ...s.match, sets },
-          players: result.players.map((p, i) => newPlayer(p, i < MAX_STARTERS)),
+          // CSV 不含當天狀態，沿用同一位球員原本填的
+          players: result.players.map((p, i) => {
+            const condition = s.players.find((x) => playerKey(x) === playerKey(p))?.condition
+            return { ...newPlayer(p, i < MAX_STARTERS), ...(condition && { condition }) }
+          }),
         }
       }
       const incoming = new Map(result.players.map((p) => [playerKey(p), p]))
@@ -142,6 +148,9 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
             <h2 className="text-lg font-bold">球員數據</h2>
             <p className="text-sm text-slate-600">
               填入這場比賽全部局數的合計次數。整列都是 0 的球員視為未出賽，不列入評分。
+            </p>
+            <p className="mt-1 text-sm text-slate-600">
+              「當天狀態」請由球員自願提供，不影響分數，也不會出現在下載的分析卡與 CSV；完整備份檔會包含，請勿傳到群組。
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -246,6 +255,7 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
                 </th>
                 <th rowSpan={2} className="px-2">姓名</th>
                 <th rowSpan={2} className="px-2">位置</th>
+                <th rowSpan={2} className="px-2">當天狀態</th>
                 {GROUPS.map((g) => (
                   <th
                     key={g.group}
@@ -308,6 +318,9 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
                         <option key={pos}>{pos}</option>
                       ))}
                     </select>
+                  </td>
+                  <td className="p-1">
+                    <ConditionCell player={p} onChange={(condition) => patchPlayer(p.id, (x) => ({ ...x, condition }))} />
                   </td>
                   {STAT_FIELDS.map((f, i) => (
                     <td
@@ -384,5 +397,49 @@ export default function InputTab({ gameId, state, setState, onNewGame, onImportN
         </div>
       </section>
     </div>
+  )
+}
+
+function ConditionCell({ player: p, onChange }: { player: Player; onChange: (c: Player['condition']) => void }) {
+  const c = p.condition
+  return (
+    <>
+      <select
+        aria-label={`#${p.number} 當天狀態`}
+        className={`field w-32 px-2 ${c ? 'border-amber-500 bg-amber-50' : ''}`}
+        value={c?.level ?? ''}
+        onChange={(e) => {
+          const level = e.target.value as Level | ''
+          onChange(level ? { level, parts: c?.parts ?? [] } : undefined)
+        }}
+      >
+        <option value="">正常</option>
+        {LEVELS.map((l) => (
+          <option key={l.key} value={l.key}>
+            {l.label}
+          </option>
+        ))}
+      </select>
+      {c && (
+        <div role="group" aria-label={`#${p.number} 不適部位（可複選，可不填）`} className="mt-1 flex w-32 flex-wrap gap-1">
+          {PARTS.map(({ key, label }) => {
+            const on = c.parts.includes(key)
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={on}
+                className={`rounded-md border px-2 py-1 text-xs ${
+                  on ? 'border-amber-600 bg-amber-100 font-bold text-amber-900' : 'border-slate-300 bg-white text-slate-600'
+                }`}
+                onClick={() => onChange({ ...c, parts: on ? c.parts.filter((x) => x !== key) : [...c.parts, key] })}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </>
   )
 }

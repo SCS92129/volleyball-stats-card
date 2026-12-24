@@ -9,6 +9,7 @@ import { buildView, nameConflicts, rateSeason } from './season'
 import { LAYOUTS, countTally, detectLayout, isBent } from './tally'
 import type { SetTable, Stroke } from './tally'
 import { parseSheets, toBase64 } from './sheetStore'
+import { cleanCondition, conditionHint, conditionText } from './condition'
 import { emptyStats } from './types'
 import type { Game, PlayerData, Stats, Store } from './types'
 
@@ -283,6 +284,44 @@ describe('所有比賽', () => {
     const pick = (scope: 'game' | 'all') =>
       buildView(s, scope).rating.rated.map((r) => [r.player.number, r.scores, r.overall])
     expect(pick('all')).toEqual(pick('game'))
+  })
+  it('當天狀態不影響分數，另外算出只計狀態正常場次的平均', () => {
+    const well = game('2026-01-01', { attackPoint: 5, receiveGood: 9, receiveError: 1 })
+    const sick = game('2026-01-02', { attackError: 5, receiveGood: 1, receiveError: 1 })
+    const [plain] = rateSeason(store(well, sick)).rated
+    expect(plain.normal).toBeUndefined()
+    const mark = (g: Game): Game => ({
+      ...g, players: g.players.map((p) => ({ ...p, condition: { level: 'mild', parts: ['arm'] } })),
+    })
+    const [r] = rateSeason(store(well, mark(sick))).rated
+    expect([r.scores, r.overall]).toEqual([plain.scores, plain.overall])
+    const [only] = rateSeason(store(well)).rated
+    expect([r.normal!.scores, r.normal!.overall, r.normal!.history!.length]).toEqual([only.scores, only.overall, 1])
+    expect(r.history!.map((h) => h.condition?.level)).toEqual(['mild', undefined])
+    expect(rateSeason(store(mark(sick))).rated[0].normal).toBeNull()
+    expect(rateTeam(mark(sick).players, DEFAULT_SETTINGS).rated[0].overall).toBe(
+      rateTeam(sick.players, DEFAULT_SETTINGS).rated[0].overall,
+    )
+  })
+  it('當天狀態隨備份保存、開新比賽清空、不寫入 CSV 與自動評語', () => {
+    const s = store(game('2026-01-01', { foul: 1 }))
+    s.games[0].players[0].condition = { level: 'bad', parts: ['leg', 'other'] }
+    expect(parseBackup(toBackup(s))).toEqual(s)
+    expect(nextGame(s.games[0]).players[0]).not.toHaveProperty('condition')
+    expect(toCsv(s.games[0].players)).not.toMatch(/不舒服|狀態/)
+    expect(Object.values(draftNotes(buildView(s, 'game').rating.rated[0])).join()).not.toMatch(/不舒服|狀態/)
+    expect(cleanCondition({ level: 'x' })).toBeUndefined()
+    expect(cleanCondition({ level: 'mild', parts: ['arm', 'zzz'] })).toEqual({ level: 'mild', parts: ['arm'] })
+  })
+  it('不適部位對應可能受影響的項目', () => {
+    const c = (parts: ('head' | 'arm' | 'belly' | 'back' | 'other')[]) => ({ condition: { level: 'mild' as const, parts } })
+    expect(conditionText(c(['arm', 'back']).condition)).toBe('有點不舒服（手、腰背）')
+    expect(conditionHint(c(['arm']), ['serve', 'block'])).toContain('攻擊、舉球可能受影響')
+    expect(conditionHint(c(['head']), [])).toContain('接發、防守、舉球可能受影響')
+    expect(conditionHint(c(['belly']), [])).toContain('發球、攻擊、防守、攔網可能受影響')
+    expect(cleanCondition({ level: 'mild', parts: ['belly', 'head'] })!.parts).toEqual(['head', 'belly'])
+    expect(conditionHint(c(['other']), [])).not.toContain('可能受影響')
+    expect(conditionHint({}, [])).toBe('')
   })
   it('同背號不同姓名會提醒', () => {
     const { rated } = rateSeason(
