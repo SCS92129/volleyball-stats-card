@@ -6,7 +6,7 @@ import { cardFilename, uniqueName } from './export'
 import { sampleState } from './sample'
 import { KEY, loadStore, mergeBackup, nextGame, parseBackup, removeGame, sanitize, toBackup } from './storage'
 import { buildView, enoughData, nameConflicts, rateSeason } from './season'
-import { LAYOUTS, countTally, detectLayout, isBent } from './tally'
+import { LAYOUTS, countIgnored, countTally, detectLayout, isBent, outlineToStroke } from './tally'
 import type { SetTable, Stroke } from './tally'
 import { mergeSheets, parseSheets, toBase64 } from './sheetStore'
 import { cleanCondition, conditionHint, conditionText } from './condition'
@@ -524,7 +524,7 @@ describe('手寫記分表', () => {
     expect(countTally([zigzag], table)[0].suspect[0]).toBe(true)
     expect(countTally([[[100, 478], [116, 478]]], table)[0].suspect[0]).toBe(true)
   })
-  it('緊貼筆畫的誤觸小點不計，單獨的小點仍計入並標示', () => {
+  it('誤觸的小點不計；單獨的小點另外提醒', () => {
     const line: Stroke = [[85, 480], [85, 474]]
     const count = (dot: Stroke, k = 1) => {
       const strokes = [line, dot].map((s) => s.map(([x, y]): [number, number] => [x * k, y * k]))
@@ -534,8 +534,26 @@ describe('手寫記分表', () => {
     expect(count([[85.2, 480.1], [85, 480.4]])).toEqual([1, false])
     expect(count([[85.4, 477], [85.4, 477.2]])).toEqual([1, false]) // 貼在筆畫中段
     expect(count([[85.2, 480.1], [85, 480.4]], 0.5)).toEqual([1, false])
-    expect(count([[95, 477], [95, 477.3]])).toEqual([2, true])
+    expect(count([[95, 477], [95, 477.3]])).toEqual([1, false])
+    expect(countIgnored([line, [[85.2, 480.1], [85, 480.4]], [[95, 477], [95, 477.3]]], table)).toEqual({ dots: 1, scribbles: 0 })
     expect(count([[85.5, 477], [88.5, 477]])).toEqual([2, false]) // 正常的短筆畫
+  })
+  it('跨越數列的塗鴉不計入，並回報數量', () => {
+    const scribbles: Stroke[] = [[[300, 480], [320, 400]], [[250, 440], [380, 441]]]
+    expect(countTally([...marks(2, 3, 4), ...scribbles], table)).toMatchObject([{ row: 2, counts: { 2: 4 } }])
+    expect(countIgnored([...marks(2, 3, 4), ...scribbles, [[750, 480], [760, 380]]], table)).toEqual({ dots: 0, scribbles: 2 })
+  })
+  it('存成填色外框的筆跡可還原成一劃', () => {
+    const box = (x: number, y: number, w: number, h: number): Stroke => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    // 由許多小段連成的橫劃：一條外框路徑只算一筆，不會被當成連筆
+    const chain = outlineToStroke(Array.from({ length: 8 }, (_, i) => box(80 + i * 2, 478, 4, 2)))
+    expect([chain[0][0], chain[chain.length - 1][0]]).toEqual([80, 98]) // 頭尾不被截短
+    expect(isBent(chain)).toBe(false)
+    expect(countTally([chain], table)[0].counts[0]).toBe(1)
+    const [a, b] = outlineToStroke([box(80, 478, 12, 2)]) // 只有一段的快速短劃，扣掉筆寬
+    expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeCloseTo(10.2, 0)
+    const dot = outlineToStroke([box(80, 478, 1.4, 1.4)])
+    expect(countTally([dot], table)).toEqual([])
   })
   it('備份含原檔，還原後位元組相同', () => {
     const data = Uint8Array.from({ length: 70000 }, (_, i) => i % 256).buffer

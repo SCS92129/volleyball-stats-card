@@ -160,13 +160,62 @@ function distance([px, py]: [number, number], s: Stroke): number {
 }
 
 /**
- * 去掉下筆時筆尖先點一下留下的小點：不到 1 點大、又緊貼著另一筆才算。
- * 單獨的小點可能是寫得很短的一劃，保留並由 countTally 標示待核對。
+ * 有些書寫 App（例如 Mac 的標示工具用較粗的筆時）把筆跡存成填色的外框，而不是線條。
+ * 一筆可能由許多小段外框連成；取各段中心與頭尾端點連成線，只有一兩段時取最遠的兩點，再扣掉筆寬。
  */
-export function dropSpecks(strokes: Stroke[], scale = 1): Stroke[] {
-  const drawn = strokes.filter((s) => s.length)
-  const real = drawn.filter((s) => size(s) >= scale)
-  return drawn.filter((s) => size(s) >= scale || !real.some((r) => distance(s[0], r) < 1.5 * scale))
+export function outlineToStroke(parts: Stroke[]): Stroke {
+  if (parts.length > 2) {
+    const centers = parts.map((p): [number, number] => {
+      const { x0, x1, y0, y1 } = bounds(p)
+      return [(x0 + x1) / 2, (y0 + y1) / 2]
+    })
+    const tip = (part: Stroke, [x, y]: [number, number]) =>
+      part.reduce((a, b) => (Math.hypot(b[0] - x, b[1] - y) > Math.hypot(a[0] - x, a[1] - y) ? b : a))
+    return [tip(parts[0], centers[1]), ...centers, tip(parts[parts.length - 1], centers[centers.length - 2])]
+  }
+  const points = parts.flat()
+  let [a, b, far] = [points[0], points[0], 0]
+  for (const p of points)
+    for (const q of points) {
+      const d = Math.hypot(p[0] - q[0], p[1] - q[1])
+      if (d > far) [a, b, far] = [p, q, d]
+    }
+  if (!far) return [a, b]
+  const area = parts.reduce(
+    (sum, p) => sum + Math.abs(p.reduce((n, [x, y], i) => {
+      const [u, v] = p[(i + 1) % p.length]
+      return n + x * v - u * y
+    }, 0)) / 2,
+    0,
+  )
+  const cut = Math.min(0.5, area / far / 2 / far) // 兩端各扣半個筆寬
+  const at = (t: number): [number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  return [at(cut), at(1 - cut)]
+}
+
+/** 筆尖點到但沒有劃出去的小點 */
+const isDot = (s: Stroke, scale: number) => size(s) < scale
+/** 高度超過一列半以上，或橫跨約三列高的寬度，不可能是正字的一劃 */
+const isScribble = (s: Stroke, scale: number) => {
+  const { x0, x1, y0, y1 } = bounds(s)
+  return y1 - y0 > 1.6 * ROW_HEIGHT * scale || x1 - x0 > 3.5 * ROW_HEIGHT * scale
+}
+
+/** 表格內沒有計入的筆跡數，提醒使用者核對；緊貼筆畫的小點是下筆的痕跡，不必提醒 */
+export function countIgnored(strokes: Stroke[], { layout, titleY, scale }: SetTable) {
+  const top = titleY - TITLE_TO_ROWS * scale
+  const { cols } = layout
+  const inside = strokes.filter((s) => {
+    if (!s.length) return false
+    const { x0, x1, y0, y1 } = bounds(s)
+    const [x, y] = [(x0 + x1) / 2 / scale, (y0 + y1) / 2]
+    return x >= cols[1] && x < cols[cols.length - 1] && y <= top && y > top - ROWS * ROW_HEIGHT * scale
+  })
+  const real = inside.filter((s) => !isDot(s, scale))
+  return {
+    dots: inside.filter((s) => isDot(s, scale) && !real.some((r) => distance(s[0], r) < 1.5 * scale)).length,
+    scribbles: real.filter((s) => isScribble(s, scale)).length,
+  }
 }
 
 /** 超出儲存格的比例 */
@@ -181,7 +230,8 @@ export function countTally(strokes: Stroke[], table: SetTable): TallyRow[] {
   const cols = layout.cols.map((x) => x * scale)
   const rows = new Map<number, TallyRow>()
 
-  for (const stroke of dropSpecks(strokes, scale)) {
+  for (const stroke of strokes) {
+    if (!stroke.length || isDot(stroke, scale) || isScribble(stroke, scale)) continue
     const { x0, x1, y0, y1 } = bounds(stroke)
     const cx = (x0 + x1) / 2
     const row = Math.floor((top - (y0 + y1) / 2) / height)

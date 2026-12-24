@@ -44,6 +44,7 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<SheetFile[]>([])
   const [rows, setRows] = useState<Row[]>()
+  const [ignored, setIgnored] = useState({ dots: 0, scribbles: 0 })
   const [added, setAdded] = useState<Person[]>([])
   const [draft, setDraft] = useState({ number: '', name: '' })
   const [busy, setBusy] = useState(false)
@@ -66,6 +67,7 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
     setBusy(true)
     setRows(undefined)
     const found: Row[] = []
+    const skipped = { dots: 0, scribbles: 0 }
     const problems: string[] = note ? [note] : []
     for (const [sheet, f] of list.entries()) {
       try {
@@ -76,13 +78,18 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
           .map((r) => found.find((x) => x.set === r.set && x.layout.fields.some((k) => r.layout.fields.includes(k))))
           .find(Boolean)
         if (clash) problems.push(`「${f.name}」和「${clash.fileName}」有同一局的相同數據，為避免重複計算，這次沒有讀入。`)
-        else found.push(...reading.rows.map((r) => ({ ...r, who: '', sheet, fileName: f.name })))
+        else {
+          found.push(...reading.rows.map((r) => ({ ...r, who: '', sheet, fileName: f.name })))
+          skipped.dots += reading.ignored.dots
+          skipped.scribbles += reading.ignored.scribbles
+        }
       } catch (e) {
         const reason = e instanceof SheetError ? e.message : '讀取失敗，請再試一次。'
         problems.push(list.length > 1 ? `「${f.name}」：${reason}` : reason)
       }
     }
     setAdded([])
+    setIgnored(skipped)
     setRows(found.length ? found : undefined)
     setMessage(problems.length ? { text: problems.join('\n'), error: true } : undefined)
     setBusy(false)
@@ -286,6 +293,18 @@ export default function SheetSection({ gameId, players, onApply }: Props) {
               <span className="font-medium text-amber-800"> 黃色的 {suspects} 格可能有連筆或寫出格線，請特別留意。</span>
             )}
           </p>
+          {ignored.dots + ignored.scribbles > 0 && (
+            <p className="mt-1 text-sm font-medium text-amber-800">
+              沒有計入：
+              {[
+                ignored.scribbles && `${ignored.scribbles} 筆過大的筆畫（可能是塗改或塗鴉）`,
+                ignored.dots && `${ignored.dots} 個小點（可能是誤觸）`,
+              ]
+                .filter(Boolean)
+                .join('、')}
+              。如果塗改處底下還有正字，請對照原圖修正。
+            </p>
+          )}
           <form
             className="mt-3 flex flex-wrap items-center gap-2 text-sm"
             onSubmit={(e) => {

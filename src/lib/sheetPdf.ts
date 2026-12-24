@@ -1,5 +1,5 @@
 import type { PDFPageProxy } from 'pdfjs-dist'
-import { PAGE_WIDTH, countTally, detectLayout } from './tally'
+import { PAGE_WIDTH, countIgnored, countTally, detectLayout, outlineToStroke } from './tally'
 import type { SetTable, Stroke, TallyRow } from './tally'
 
 type Pdfjs = typeof import('pdfjs-dist')
@@ -14,7 +14,7 @@ const multiply = (m: Matrix, n: Matrix): Matrix => [
   m[4] * n[1] + m[5] * n[3] + n[5],
 ]
 
-/** 取出手寫筆畫。記分表本身只用填色矩形與文字，描邊路徑都是後來寫上去的 */
+/** 取出手寫筆畫。記分表本身只用填色矩形與文字，描邊路徑與彎曲的填色形狀都是後來寫上去的 */
 async function readStrokes(page: PDFPageProxy, OPS: Pdfjs['OPS']): Promise<Stroke[]> {
   const { fnArray, argsArray } = await page.getOperatorList()
   const strokes: Stroke[] = []
@@ -36,22 +36,28 @@ async function readStrokes(page: PDFPageProxy, OPS: Pdfjs['OPS']): Promise<Strok
       stack.push(ctm)
       if (args[0]) ctm = multiply(args[0] as Matrix, ctm)
     } else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() ?? ctm
-    else if (fn === OPS.constructPath && args[0] === OPS.stroke && !inAnnotation) {
+    else if (fn === OPS.constructPath && [OPS.stroke, OPS.fill, OPS.eoFill].includes(args[0]) && !inAnnotation) {
       const d = args[1]?.[0] as ArrayLike<number> | null
       if (!d) return
+      const parts: Stroke[] = []
+      let curved = false
       let current: Stroke = []
       // 0 移動、1 直線、2 三次曲線、3 二次曲線、4 封閉
       for (let k = 0; k < d.length; ) {
         const op = d[k++]
         const size = [2, 2, 6, 4, 0][op] ?? 0
         if (op === 0) {
-          if (current.length > 1) strokes.push(current)
+          if (current.length > 1) parts.push(current)
           current = []
         }
+        if (op === 2 || op === 3) curved = true
         if (size) current.push(at(d[k + size - 2], d[k + size - 1]))
         k += size
       }
-      if (current.length > 1) strokes.push(current)
+      if (current.length > 1) parts.push(current)
+      if (args[0] === OPS.stroke) strokes.push(...parts)
+      // 直角矩形是表格本身；一個彎曲的填色路徑就是一筆
+      else if (parts.length && (curved || parts.some((p) => p.length > 5))) strokes.push(outlineToStroke(parts))
     }
   })
   // 部分 App 把手寫存成 PDF 註解，而不是頁面內容
@@ -101,6 +107,8 @@ async function findTables(page: PDFPageProxy, pageNumber: number): Promise<SetTa
 export interface SheetReading {
   /** 每列附上原圖裁切，供核對 */
   rows: (TallyRow & { image: string })[]
+  /** 表格內沒有計入的筆跡 */
+  ignored: { dots: number; scribbles: number }
 }
 
 export async function readSheet(data: ArrayBuffer): Promise<SheetReading> {
@@ -114,6 +122,7 @@ export async function readSheet(data: ArrayBuffer): Promise<SheetReading> {
   try {
     const doc = await task.promise
     const rows: SheetReading['rows'] = []
+    const ignored = { dots: 0, scribbles: 0 }
     let foundTable = false
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n)
@@ -121,6 +130,11 @@ export async function readSheet(data: ArrayBuffer): Promise<SheetReading> {
       if (!tables.length) continue
       foundTable = true
       const strokes = await readStrokes(page, pdfjs.OPS)
+      for (const t of tables) {
+        const { dots, scribbles } = countIgnored(strokes, t)
+        ignored.dots += dots
+        ignored.scribbles += scribbles
+      }
       const pageRows = tables.flatMap((t) => countTally(strokes, t))
       if (!pageRows.length) continue
 
@@ -143,7 +157,7 @@ export async function readSheet(data: ArrayBuffer): Promise<SheetReading> {
       throw new SheetError('這份 PDF 找不到「第一局」等表格標題，可能是掃描檔、照片，或不是目前版本的記分表，無法自動讀取。')
     if (!rows.length)
       throw new SheetError('表格內沒有讀到手寫筆畫。如果確實有填寫，可能是書寫 App 把筆跡轉成圖片，請改用其他匯出方式。')
-    return { rows: rows.sort((a, b) => a.set - b.set || a.row - b.row) }
+    return { rows: rows.sort((a, b) => a.set - b.set || a.row - b.row), ignored }
   } catch (e) {
     if (e instanceof SheetError) throw e
     console.error(e)
