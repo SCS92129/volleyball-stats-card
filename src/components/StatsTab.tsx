@@ -10,16 +10,19 @@ interface Column {
   value: (l: Line) => number | Rate | null
   /** 在比率後面列出次數；效率的分子是淨得分，列出來反而難懂 */
   counts?: boolean
+  /** 越低越好，由低到高排名 */
+  lowFirst?: boolean
 }
 const COLUMNS: Column[] = [
   { key: 'points', label: '總得分', value: (l) => l.points },
   { key: 'perSet', label: '每局得分', value: (l) => l.points / l.sets },
-  { key: 'attack', label: '攻擊', value: (l) => l.attack },
-  { key: 'block', label: '攔網', value: (l) => l.block },
-  { key: 'serve', label: '發球', value: (l) => l.serve },
+  { key: 'attack', label: '攻擊得分', value: (l) => l.attack },
+  { key: 'block', label: '攔網得分', value: (l) => l.block },
+  { key: 'serve', label: '發球得分', value: (l) => l.serve },
   { key: 'attackRate', label: '攻擊成功率', value: (l) => l.attackRate, counts: true },
   { key: 'efficiency', label: '攻擊效率', value: (l) => l.attackEfficiency },
   { key: 'receive', label: '接發到位率', value: (l) => l.receiveRate, counts: true },
+  { key: 'serveError', label: '發球失誤率', value: (l) => l.serveErrorRate, counts: true, lowFirst: true },
   { key: 'errors', label: '失誤', value: (l) => l.errorTotal },
 ]
 const counts = (r: Rate | null) => (r ? `（${r.hit}/${r.of}）` : '')
@@ -140,13 +143,13 @@ function Breakdown({ title, unit, rows, total, share }: BreakdownProps) {
 function Leaders({ players, all }: { players: Line[]; all: boolean }) {
   const [sortKey, setSortKey] = useState('points')
   const sort = COLUMNS.find((c) => c.key === sortKey)!
-  const rows = rankBy(players, sort.value)
+  const rows = rankBy(players, sort.value, sort.lowFirst)
   return (
     <section className="panel overflow-hidden">
       <div className="px-4 py-3 sm:px-5">
         <h3 className="font-bold">球員得分排名</h3>
         <p className="text-sm text-slate-600">
-          點選欄位名稱，依該項由高到低排名。括號內是次數，* 代表不到 {ENOUGH_TOUCHES} 次、僅供參考，排在次數足夠的球員後面。
+          點選欄位名稱，依該項由高到低排名；發球失誤率越低越好，由低到高。括號內是次數，* 代表不到 {ENOUGH_TOUCHES} 次、僅供參考，排在次數足夠的球員後面。
         </p>
       </div>
       <div className="overflow-x-auto border-t border-slate-200">
@@ -157,13 +160,13 @@ function Leaders({ players, all }: { players: Line[]; all: boolean }) {
               <th className="px-3 text-left">球員</th>
               <th className="px-3 font-medium">上場</th>
               {COLUMNS.map((c) => (
-                <th key={c.key} aria-sort={c === sort ? 'descending' : undefined} className="px-1">
+                <th key={c.key} aria-sort={c !== sort ? undefined : c.lowFirst ? 'ascending' : 'descending'} className="px-1">
                   <button
                     className={`rounded px-2 py-1 ${c === sort ? 'font-bold text-blue-700' : 'font-medium'}`}
                     onClick={() => setSortKey(c.key)}
                   >
                     {c.label}
-                    {c === sort && ' ▼'}
+                    {c === sort && (c.lowFirst ? ' ▲' : ' ▼')}
                   </button>
                 </th>
               ))}

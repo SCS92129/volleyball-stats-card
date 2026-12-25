@@ -28,6 +28,8 @@ export interface Line {
   attackRate: Rate | null
   attackEfficiency: Rate | null
   receiveRate: Rate | null
+  /** 發球失分 ÷ 發球顆數；漏記顆數時至少以得失分合計 */
+  serveErrorRate: Rate | null
 }
 
 /** 直接失分；未到位、舉球沒到位不是失分，不列入 */
@@ -51,6 +53,7 @@ function line(entries: Entry[], who: Pick<Line, 'key' | 'number' | 'name' | 'gam
     return n ? { hit: sum((e) => f(e.player.stats), rows), of: n } : null
   }
   const [attack, block, serve] = [total('attackPoint'), total('blockPoint'), total('servePoint')]
+  const serves = sum(({ player: { stats: s } }) => Math.max(s.serveCount, s.servePoint + s.serveError))
   const errors = Object.fromEntries(ERRORS.map(({ key }) => [key, total(key)])) as Line['errors']
   return {
     ...who,
@@ -63,6 +66,7 @@ function line(entries: Entry[], who: Pick<Line, 'key' | 'number' | 'name' | 'gam
     attackRate: rate('attack', (s) => s.attackPoint),
     attackEfficiency: rate('attack', (s) => s.attackPoint - s.attackError),
     receiveRate: rate('receive', (s) => s.receiveGood),
+    serveErrorRate: serves ? { hit: errors.serveError, of: serves } : null,
   }
 }
 
@@ -103,8 +107,12 @@ export function boxScore(
 
 export const percent = (r: Rate | null) => (r === null ? '－' : `${Math.round((r.hit / r.of) * 100)}%`)
 
-/** 由高到低；次數不足的排在足夠的之後，沒有紀錄的排最後 */
-export function rankBy(lines: Line[], value: (l: Line) => number | Rate | null): { line: Line; rank: number | null }[] {
+/** 由高到低（lowFirst 時由低到高）；次數不足的排在足夠的之後，沒有紀錄的排最後 */
+export function rankBy(
+  lines: Line[],
+  value: (l: Line) => number | Rate | null,
+  lowFirst = false,
+): { line: Line; rank: number | null }[] {
   const order = (l: Line): [number, number] => {
     const v = value(l)
     if (v === null) return [2, 0]
@@ -112,7 +120,7 @@ export function rankBy(lines: Line[], value: (l: Line) => number | Rate | null):
   }
   const ahead = (a: Line, b: Line) => {
     const [x, y] = [order(a), order(b)]
-    return x[0] - y[0] || y[1] - x[1]
+    return x[0] - y[0] || (lowFirst ? x[1] - y[1] : y[1] - x[1])
   }
   return [...lines]
     .sort((a, b) => ahead(a, b) || b.points - a.points)

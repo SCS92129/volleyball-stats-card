@@ -456,6 +456,17 @@ describe('所有比賽', () => {
       ['乙', 1], ['甲', 2], ['一球', 3], ['丙', 4], ['無', null],
     ])
     expect(players.map((l) => isFew(l.attackRate))).toEqual([true, false, false, true, false])
+    // 發球失誤率越低越前面；沒發過球的不給名次
+    const h = game('2026-01-02', {})
+    const serve = (name: string, serveCount: number, serveError: number) => ({
+      ...h.players[0], id: name, name, stats: { ...emptyStats(), serveCount, serveError, foul: 1 },
+    })
+    h.players = [serve('穩', 20, 1), serve('險', 20, 5), serve('少', 3, 0), serve('漏記', 0, 2), serve('無', 0, 0)]
+    const lines = boxScore([h]).players
+    expect(lines[3].serveErrorRate).toEqual({ hit: 2, of: 2 })
+    expect(rankBy(lines, (l) => l.serveErrorRate, true).map((x) => [x.line.name, x.rank])).toEqual([
+      ['穩', 1], ['險', 2], ['少', 3], ['漏記', 4], ['無', null],
+    ])
     expect(rankBy(players, (l) => l.errorTotal).map((x) => x.rank)).toEqual([1, 1, 1, 1, 1])
   })
   describe('球員名單', () => {
